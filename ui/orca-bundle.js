@@ -12,7 +12,7 @@
      `connection` { state: 'open'|'lost'|'reconnected', client }: after `reconnected` (the worker was restarted)
      the old subscriptions are gone; the store subscribes again and resyncs. Reads in flight are asked again.
    Git.host = Orca's hooks: openFile → Orca's editor (editor.open through the worker, when the repository is the
-     focused workspace), look / onLookChange → the editor's font (editor.readTypography) as the code font, Orca's default interface font (Geist), fileIcon → hosts/orca/look/file-icons.js (set before this file), openExternal → orca.shell.openExternal, copy, prefs (localStorage, else memory),
+     focused workspace), look / onLookChange → the editor's font (editor.readTypography) as the code font, Orca's default interface font (Geist), the key of Orca's icon theme (appearance.readIconTheme), fileIcon → hosts/orca/look/file-icons.js (set before this file), openExternal → orca.shell.openExternal, copy, prefs (localStorage, else memory),
      hooks.showInLog → the Git Log panel.
    Git.orca = { start(view) -> Promise<hello>, request(name, input, o), onMessage(type, fn), workspace, stats() }
      (hosts/orca/panel.js). The product name the user sees (Git.host.product) and the storage prefix (Git.host.storagePrefix) are set by panel.js. */
@@ -310,17 +310,23 @@
   }
   // The code font of Orca's file editor (ui/git/look.js): `editor.readTypography` (no capability; panels and the custom
   // editor; host API 1.6) and its `editor.typography.changed` event. lineHeight is pixels, 0 when automatic. Orca
-  // hands frames no interface font (its frame tokens are colours and the radius) and no file icon theme. So the
-  // interface font is Orca's default one, its stack as Orca builds it (buildAppFontFamily, DEFAULT_APP_FONT_FAMILY
-  // 'Geist'; the font file ships in hosts/orca/look/), and the file icons are its explorer's default ones
-  // (hosts/orca/look/file-icons.js); a font or icon theme the user picked in Orca stays out of reach. An Orca without
-  // the editor method (feature-detected with host.has, or a refused call) keeps the skin's code font.
+  // hands frames no interface font (its frame tokens are colours and the radius). So the interface font is Orca's
+  // default one, its stack as Orca builds it (buildAppFontFamily, DEFAULT_APP_FONT_FAMILY 'Geist'; the font file ships
+  // in hosts/orca/look/). An Orca without the editor method (feature-detected with host.has, or a refused call) keeps
+  // the skin's code font.
+  // The file icons are the icon theme the user picked in Orca when Orca offers it (`appearance.readIconTheme`, read by
+  // hosts/orca/look/file-icons.js), else its explorer's default ones. `icons` is that theme's key ('' for Orca's own
+  // icons, as on an Orca without the method), so a change of theme draws the page again (ui/git/look.js).
   const UI_FONT = '"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  // (no `icons` key: the icons never change while a page lives, and a new key would redraw the page once for nothing)
+  const iconTheme = () => (window.OrcaFileIcons && window.OrcaFileIcons.theme) || null;
   const own = () => ({ ui: { family: UI_FONT } });
+  const withIcons = (l) => {
+    const t = iconTheme();
+    return t ? t.load().then((key) => Object.assign(l, { icons: key }), () => l) : l;
+  };
   const lookOf = (ty) => Object.assign(own(), ty && typeof ty === 'object'
     ? { code: { family: ty.cssFontFamily || ty.fontFamily || '', size: ty.fontSize, lineHeight: ty.lineHeight } } : {});
-  function look() {
+  function typography() {
     const host = window.orca && window.orca.host;
     if (!host || typeof host.call !== 'function') return own();
     try { if (typeof host.has === 'function' && !host.has('editor.readTypography')) return own(); } catch (e) { return own(); }
@@ -328,8 +334,22 @@
     try { answer = host.call('editor.readTypography', {}); } catch (e) { return own(); }
     return Promise.resolve(answer).then(lookOf, () => own());
   }
+  function look() {
+    const l = typography();
+    const t = iconTheme();
+    if (!t) return l;
+    return Promise.resolve(l).then(withIcons);
+  }
   function onLookChange(fn) {
-    try { if (window.orca && window.orca.on) window.orca.on('editor.typography.changed', (ty) => { if (ty && typeof ty === 'object') fn(lookOf(ty)); }); } catch (e) { /* no editor events */ }
+    try {
+      if (window.orca && window.orca.on) window.orca.on('editor.typography.changed', (ty) => {
+        if (!ty || typeof ty !== 'object') return;
+        const t = iconTheme();
+        fn(t ? Object.assign(lookOf(ty), { icons: t.key() }) : lookOf(ty));
+      });
+    } catch (e) { /* no editor events */ }
+    // the icon theme was read again (file-icons.js): the base asks look() again
+    try { const t = iconTheme(); if (t) t.onChange(() => fn()); } catch (e) { /* no icon theme */ }
     return () => {};
   }
   const within = (a, b) => a === b || a.indexOf(b.replace(/\/$/, '') + '/') === 0;
