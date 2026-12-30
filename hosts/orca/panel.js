@@ -222,6 +222,9 @@
       const box = document.getElementById('wp-error');
       if (box) box.dataset.orca = w.status;
     }
+    // The page follows the agent in front, so another worktree is the usual case: the header already names it and its
+    // branch, and the WT list leads back.
+    if (Git.worktrees) Git.worktrees.strip = () => null;
     // The single views name the project they show; with several workspaces of one name the name is the switch.
     Git.host.repoChip = function () {
       if (!Git.repo.root) return null;
