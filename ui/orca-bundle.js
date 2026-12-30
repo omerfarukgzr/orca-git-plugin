@@ -15071,7 +15071,11 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     /** What diffview-bar.js needs from this tab. */
     const api = { spec: () => c.spec, src: () => src, m: () => m, lay: () => lay, mode: () => mode, solo: () => solo, off: () => off, cur: () => cur, narrow: () => forced,
       files, hasFile, fileStep, step: (d) => step(d), jump: () => jump(), canJump: () => canJump(), revert: (bi, append) => revert(bi, append),
-      unfold: () => { expanded = new Set(); } };
+      unfold: () => { expanded = new Set(); }, find: () => find.open() };
+    // ---------------------------------------------------------------- find (diffview-find.js)
+    const find = Git.diffFind.create({ root: () => c.root, ready: () => !!(c.root && src && m && !m.note), m: () => m, lay: () => lay, mode: () => mode, lh: () => LH, scr: () => scr,
+      unfold: (key) => { expanded.add(key); draw('scroll'); }, focus: () => c.focus(),
+      scrolled: (key, y) => { setTop(key, y); if (mode === 'side' && settings.sync) { master = key; follow(key); } schedule(); } });
     function toolbar() {
       listed = files().join('\n');
       const bar = Git.diffBar.toolbar(api);
@@ -15190,7 +15194,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     function schedule() {
       if (queued) return;
       queued = true;
-      requestAnimationFrame(() => { queued = false; links(); });
+      requestAnimationFrame(() => { queued = false; links(); find.paint(); });
     }
 
     /** The shapes in the strip between the panes: one per changed block, and the wave of each folded stretch. */
@@ -15291,7 +15295,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       const key = specKey(c.spec);
       c.dirty = false;
       slot.run(() => load(c.spec), {
-        loading: () => { if (shownKey !== key && c.root) { Git.clear(c.root); c.root.appendChild(Git.content.loading()); src = null; } },
+        loading: () => { if (shownKey !== key && c.root) { find.hold(); Git.clear(c.root); c.root.appendChild(Git.content.loading()); src = null; } },
         done: (next) => {
           if (!c.root) return;
           if (!next) { close(); return; }
@@ -15332,11 +15336,14 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       if (note) {
         m = { a: [], b: [], blocks: [], changes: [], note: true };   // a message instead of the diff: the counter claims nothing
         cur = -1; scr = {}; svg = null;
+        find.hold();
         Git.clear(c.root);
         c.root.setAttribute('aria-label', src.title);
         c.root.appendChild(toolbar());
+        find.attach();
         c.root.appendChild(h('div.gd-body.gd-msgbody', h('div.gd-msg', { role: 'status' }, note)));
         nav();
+        find.refresh();
         return;
       }
       c.root.classList.toggle('gd-plain', !!src.plain);
@@ -15348,13 +15355,16 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       lay = P.layout(m, { collapse: settings.collapse && !solo && !off, context: CONTEXT, expanded, align: !!settings.align && mode === 'side' });
       syn = { a: solo ? [] : P.syntax(m.a, src.left.path || c.spec.path), b: P.syntax(m.b, c.spec.path || (only || src.right).path) };
       if (solo || !m.changes.length) cur = -1; else if (keep) cur = Math.min(Math.max(cur, 0), m.changes.length - 1);
+      find.hold();
       Git.clear(c.root);
       c.root.setAttribute('aria-label', src.title);
       c.root.appendChild(toolbar());
+      find.attach();
       c.root.appendChild(body());
       placed = false;
       saved = old;
       place(keep);
+      find.refresh();
     }
     /** Room below the last line of both panes (side by side, when the file does not fit the view): the same on both sides, so their
         ends meet at the bottom, and enough for the last difference to stand a third down the view. At least IntelliJ's 5 lines. */
@@ -15400,7 +15410,10 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       if (Git.tabs) Git.tabs.close(c.id);
     }
 
-    function onKey(e) { Git.diffBar.key(api, e); }
+    function onKey(e) {
+      if (e.key === 'Escape' && !e.defaultPrevented && find.close()) e.preventDefault();   // the page's own Esc comes after
+      else Git.diffBar.key(api, e);
+    }
     function onContext(e) { if (src && m && !Git.diffBar.contextMenu(api, e)) e.preventDefault(); }
     function onClick(e) {
       const fold = e.target.closest('[data-fold]'), rev = e.target.closest('[data-revert]');
@@ -15417,6 +15430,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       window.removeEventListener('keydown', modKey, true);
       window.removeEventListener('keyup', modKey, true);
       clearTimeout(hintTimer);
+      find.clear();
       placed = false;
       c.root = null;
     }
@@ -15425,7 +15439,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       const same = c.spec && spec.kind !== 'texts' && c.spec.kind === spec.kind && c.spec.path === spec.path && c.spec.commit === spec.commit;
       c.spec = spec;
       c.dirty = true;
-      if (!same) { cur = -1; expanded = new Set(); start = spec.enter || 'first'; saved = null; again = 0; }
+      if (!same) { cur = -1; expanded = new Set(); start = spec.enter || 'first'; saved = null; again = 0; find.forget(); }
       c.same = !!same;
     };
     c.redraw = () => reload(c.same ? 'scroll' : null);
@@ -15881,6 +15895,198 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
   };
 })();
 ;
+/* ==== git/diffview-find.js ==== */
+/* ⌘F in the diff tab: a strip under the toolbar that finds text in the file shown (diffview.js owns the tab).
+   A match in an unchanged line counts once, although side by side shows the line twice; folded lines are searched too and
+   unfold when their match becomes the current one. Matches are painted with the CSS Custom Highlight API, only for the
+   rows in view, so the panes' DOM stays as it is.
+   `x` is the tab's view of itself: { root(), ready(), m(), lay(), mode(), lh(), scr(), unfold(key), scrolled(key, top), focus() }.
+     Git.diffFind.create(x) -> { open(), close() -> was open, isOpen(), hold(), attach(), refresh(), forget(), paint(), clear() }
+     Git.diffFind.matches(model, text, matchCase) -> [{ side: 'a'|'b', line, from, to, at }], `at`: the line's place in reading order */
+(function () {
+  'use strict';
+  const Git = window.Git;
+  const h = Git.h, t = (...a) => Git.t(...a);
+  const F = (Git.diffFind = {});
+
+  Git.addTR({ 'Find': 'Bul', 'Next Match': 'Sonraki eşleşme', 'Previous Match': 'Önceki eşleşme', 'No matches': 'Eşleşme yok', '{0} matches': '{0} eşleşme', '1 match': '1 eşleşme' });
+
+  // one pair for the page: every open diff tab adds and removes its own ranges
+  const marks = window.Highlight && window.CSS && CSS.highlights ? { all: new Highlight(), cur: new Highlight() } : null;
+  if (marks) { marks.cur.priority = 1; CSS.highlights.set('gd-find', marks.all); CSS.highlights.set('gd-find-cur', marks.cur); }
+
+  // a pattern, not toLowerCase(): lower case can be longer than the text ("İ"), which would shift the columns
+  // (the i flag does not pair the Turkish letters: without Match Case i, ı, I and İ are one)
+  const pattern = (text, matchCase) => {
+    const safe = text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+    return matchCase ? new RegExp(safe, 'gu') : new RegExp(safe.replace(/[iıİ]/gi, '[iıİ]'), 'giu');
+  };
+  F.matches = function (m, text, matchCase) {
+    const out = [];
+    if (!text) return out;
+    const re = pattern(text, matchCase);
+    let at = 0;
+    const scan = (side, from, to) => {
+      for (let line = from; line < to; line++, at++) for (const f of m[side][line].matchAll(re)) out.push({ side, line, from: f.index, to: f.index + f[0].length, at });
+    };
+    m.blocks.forEach((k) => { if (k.type !== 'eq') scan('a', k.a0, k.a1); scan('b', k.b0, k.b1); });
+    return out;
+  };
+
+  /** Columns [from, to) of a drawn line as a DOM range (its text is cut into syntax and word spans). */
+  function rangeOf(el, from, to) {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
+    let pos = 0, begun = false;
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const end = pos + n.length;
+      if (!begun && from < end) { r.setStart(n, from - pos); begun = true; }
+      if (begun && to <= end) { r.setEnd(n, to - pos); return r; }
+      pos = end;
+    }
+    return null;
+  }
+
+  F.create = function (x) {
+    let el = null, input = null, count = null, prev = null, next = null, shown = false, refocus = false, matchCase = false;
+    let list = [], cur = -1, rowsU = null, painted = [];
+
+    function build() {
+      const flag = h('button.gl-field-btn', { type: 'button', title: t('Match Case'), 'aria-label': t('Match Case'), 'aria-pressed': 'false',
+        onclick: () => { matchCase = !matchCase; flag.classList.toggle('on', matchCase); flag.setAttribute('aria-pressed', String(matchCase)); search(); input.focus(); } }, Git.icon('inline/matchCase'));
+      const field = Git.field({ placeholder: t('Find'), onInput: search, trailing: h('span.gl-field-tools', flag) });
+      input = field.input;
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); step(e.shiftKey ? -1 : 1); } });
+      count = h('span.gd-find-count', { role: 'status' });
+      prev = Git.toolBtn({ icon: 'general/up', title: t('Previous Match') + '  ⇧⏎', onClick: () => step(-1) });
+      next = Git.toolBtn({ icon: 'general/down', title: t('Next Match') + '  ⏎', onClick: () => step(1) });
+      el = h('div.gd-find', { role: 'search' }, field, count, prev, next, Git.toolBtn({ icon: 'general/close', title: t('Close') + '  Esc', onClick: close }));
+    }
+
+    // ---------------------------------------------------------------- rows
+    const paneOf = (f) => (x.mode() === 'unified' ? 'U' : f.side === 'a' ? 'L' : 'R');
+    /** Unified view: line → row of each side (a folded line answers with its fold's row, as layout's lineRow does). */
+    function mapU() {
+      rowsU = { a: [], b: [] };
+      x.lay().U.forEach((r, i) => {
+        if (r.fold) for (let j = r.fold.b[0]; j < r.fold.b[1]; j++) rowsU.b[j] = i;
+        else if (r.type === 'del') rowsU.a[r.a] = i; else rowsU.b[r.b] = i;
+      });
+    }
+    function rowOf(f) {
+      const key = paneOf(f);
+      if (key !== 'U') return x.lay().lineRow[key][f.line];
+      if (!rowsU) mapU();
+      return rowsU[f.side][f.line];
+    }
+    /** The first match from the top of the view on. */
+    function inView() {
+      const i = list.findIndex((f) => rowOf(f) * x.lh() >= x.scr()[paneOf(f)].scrollTop);
+      return i < 0 ? 0 : i;
+    }
+    /** The place of match `f` in the list as it is now: itself, or the first one after it. */
+    const after = (f) => list.findIndex((g) => g.at > f.at || (g.at === f.at && g.from >= f.from));
+
+    // ---------------------------------------------------------------- finding
+    /** Reads the matches of what the tab shows now; the view stays where it is. */
+    function refresh() {
+      if (!shown) return;
+      const old = list[cur];
+      rowsU = null;
+      list = x.ready() ? F.matches(x.m(), input.value, matchCase) : [];
+      cur = old ? after(old) : -1;
+      tell();
+      paint();
+    }
+    function search() {
+      refresh();
+      if (list.length) go(cur < 0 ? inView() : cur);
+    }
+    function step(d) {
+      const n = list.length;
+      if (n) go(((cur < 0 ? inView() - (d > 0 ? 1 : 0) : cur) + d + n) % n);
+    }
+    function go(i) {
+      const f = list[i], fold = x.lay()[paneOf(f)][rowOf(f)].fold;
+      cur = i;
+      if (fold) x.unfold(fold.key);                          // draws again, which reads the matches again (the same ones)
+      const key = paneOf(f), el = x.scr()[key], row = rowOf(f), y = row * x.lh();
+      if (el && el.clientHeight) {
+        const r = rangeOf(el.querySelector('.gd-code').children[row], f.from, f.to);
+        if (r) {
+          const at = r.getBoundingClientRect(), box = el.getBoundingClientRect(), num = el.querySelector('.gd-gutter').offsetWidth;
+          const left = box.left + (key === 'L' ? 0 : num) + 8, right = box.right - (key === 'L' ? num : 0) - 16;
+          if (at.left < left || at.right > right) el.scrollLeft += at.left - left - Math.max(0, Math.min((right - left) / 3, right - left - at.width));
+        }
+        x.scrolled(key, y < el.scrollTop || y + x.lh() > el.scrollTop + el.clientHeight - 12 ? y - Math.floor(el.clientHeight / 3) : el.scrollTop);
+      }
+      tell();
+      paint();
+    }
+    function tell() {
+      const n = list.length;
+      count.textContent = !input.value ? '' : !n ? t('No matches') : cur >= 0 ? (cur + 1) + '/' + n : n === 1 ? t('1 match') : t('{0} matches', n);
+      el.classList.toggle('bad', !!input.value && !n);
+      prev.disabled = next.disabled = !n;
+    }
+
+    // ---------------------------------------------------------------- painting
+    function clear() {
+      if (marks) painted.forEach((r) => { marks.all.delete(r); marks.cur.delete(r); });
+      painted = [];
+    }
+    function paint() {
+      clear();
+      if (!marks || !shown || !list.length || !x.ready()) return;
+      const re = pattern(input.value, matchCase), f = list[cur], LH = x.lh(), m = x.m(), scr = x.scr();
+      Object.keys(scr).forEach((key) => {
+        const el = scr[key], rows = x.lay()[key], code = el.querySelector('.gd-code');
+        const to = Math.min(rows.length, Math.ceil((el.scrollTop + el.clientHeight) / LH));
+        for (let i = Math.floor(el.scrollTop / LH); i < to; i++) {
+          const row = rows[i];
+          if (row.fold || row.pad) continue;
+          const side = key === 'L' || row.type === 'del' ? 'a' : 'b', line = key === 'U' ? row[side] : row.line;
+          for (const hit of m[side][line].matchAll(re)) {
+            const r = rangeOf(code.children[i], hit.index, hit.index + hit[0].length);
+            if (!r) continue;
+            (f && f.side === side && f.line === line && f.from === hit.index ? marks.cur : marks.all).add(r);
+            painted.push(r);
+          }
+        }
+      });
+    }
+
+    // ---------------------------------------------------------------- the strip
+    function open() {
+      if (!x.ready()) return;
+      const sel = window.getSelection(), text = sel && x.root().contains(sel.anchorNode) && !(el && el.contains(sel.anchorNode)) ? sel.toString() : '';
+      if (!el) build();
+      if (text && !/\n/.test(text)) input.value = text;      // the selected text is what is looked for
+      if (!shown) { shown = true; attach(); }
+      search();
+      input.focus();
+      input.select();
+    }
+    function close() {
+      if (!shown) return false;
+      shown = false;
+      el.remove();
+      clear();
+      list = []; cur = -1;
+      x.focus();
+      return true;
+    }
+    /** Around a redraw, which empties the tab: the strip goes back under the toolbar, with the focus when it had it. */
+    function hold() { if (shown && el.contains(document.activeElement)) refocus = true; }
+    function attach() {
+      if (!shown) return;
+      x.root().insertBefore(el, x.root().children[1] || null);
+      if (refocus) input.focus();
+      refocus = false;
+    }
+    return { open, close, hold, attach, refresh, paint, clear, isOpen: () => shown, forget: () => { cur = -1; } };
+  };
+})();
+;
 /* ==== git/diffview-bar.js ==== */
 /* The diff tab's toolbar, its Settings (gear) menu, its context menus and keys (diffview.js owns the tab).
    IntelliJ's new diff toolbar (A §5.2.1, D §6.12): Previous / Next Difference | Jump to Source | Compare Previous File,
@@ -15889,7 +16095,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
    Ignore Differences and Highlighting Differences policies). Context menus (A §5.5, §5.7; D Diff.EditorPopupMenu,
    Diff.EditorGutterPopupMenu): a change's Revert / Append, Annotate with Git Blame, the difference navigation.
    `x` is the tab's view of itself (diffview.js `api`): { spec(), src(), m(), lay(), mode(), solo(), off(), cur(), files(),
-   hasFile(d), fileStep(d), step(d), jump(), canJump(), revert(bi, append), unfold() }.
+   hasFile(d), fileStep(d), step(d), jump(), canJump(), revert(bi, append), unfold(), find() }.
      Git.diffBar.toolbar(x) -> { el, tb } · .gearMenu(x, anchor) · .contextMenu(x, e) · .key(x, e) -> handled */
 (function () {
   'use strict';
@@ -15985,6 +16191,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       '-',
       annotateItem(x, at.pane),
       '-',
+      { label: t('Find'), shortcut: '⌘F', action: () => x.find() },
       { label: t('Previous Difference'), shortcut: '⇧F7', disabled: !n && !x.hasFile(-1), action: () => x.step(-1) },
       { label: t('Next Difference'), shortcut: 'F7', disabled: !n && !x.hasFile(1), action: () => x.step(1) },
       { label: t('Jump to Source'), shortcut: '⌘↓', disabled: !x.canJump(), action: () => x.jump() },
@@ -15992,10 +16199,11 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     return true;
   };
 
-  /** F7 / ⇧F7, ⌘↓ (F4), ⇧⌘[ / ⇧⌘], ⌃⌘→ (Revert of the current difference). */
+  /** ⌘F, F7 / ⇧F7, ⌘↓ (F4), ⇧⌘[ / ⇧⌘], ⌃⌘→ (Revert of the current difference). */
   B.key = function (x, e) {
     const cmd = e.metaKey || e.ctrlKey;
     if (e.key === 'F7') x.step(e.shiftKey ? -1 : 1);
+    else if (cmd && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') x.find();
     else if (e.key === 'F4' || (e.metaKey && !e.shiftKey && !e.altKey && e.key === 'ArrowDown')) x.jump();
     else if (cmd && e.shiftKey && (e.key === '[' || e.key === '{' || e.code === 'BracketLeft')) x.fileStep(-1);
     else if (cmd && e.shiftKey && (e.key === ']' || e.key === '}' || e.code === 'BracketRight')) x.fileStep(1);

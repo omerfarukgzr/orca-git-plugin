@@ -1433,6 +1433,13 @@ body.gc-dragging.gc-no-drop, body.gc-dragging.gc-no-drop * { cursor: not-allowed
 }
 .gd-note { top: calc(var(--gd-head) + 10px); }
 .gd-hint { bottom: 22px; box-shadow: var(--g-shadow); }
+/* ⌘F: the find strip under the toolbar (diffview-find.js) and its matches */
+.gd-find { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 6px 0; min-width: 0; }
+.gd-find .g-field { flex: 0 1 320px; min-width: 0; padding-right: 4px; }
+.gd-find.bad .g-field { border-color: var(--g-error); }
+.gd-find-count { flex: none; min-width: 48px; padding: 0 6px 0 8px; color: var(--g-muted); white-space: nowrap; }
+::highlight(gd-find) { background-color: rgba(242, 201, 76, .38); }
+::highlight(gd-find-cur) { background-color: #f2a33c; color: #1b1b1b; }
 /* binary files, files over the size cap, a diff too big to compute: IntelliJ's message in place of the panes */
 .gd-msgbody { align-items: center; justify-content: center; background: var(--gd-bg); }
 .gd-msg { padding: 24px; color: var(--g-dim); font-family: var(--g-font); font-size: var(--g-size); text-align: center; }
