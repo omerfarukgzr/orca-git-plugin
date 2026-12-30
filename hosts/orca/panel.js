@@ -270,10 +270,12 @@
     note('boot #' + boots + '/' + bootsLocal, label(ws));
     setQuery(ws.status === 'local' ? ws.path : MARK);
     const W = Git.workbench, open = W.open;
+    let opened = Promise.resolve();         // the open in flight
     W.open = function (p) {
       W.open = open;
       if (p === MARK) return noRepo(ws);
-      return open.call(W, p);
+      opened = Promise.resolve(open.call(W, p));
+      return opened;
     };
     // Everything a side panel opens (ui/git/openers.js: a diff, a file, File History, a comparison…) goes to Orca's center
     // area when the worker can put it there (hosts/orca/tab.mjs); "not taken" (a workspace that is a linked worktree,
@@ -321,13 +323,36 @@
       note(label(ws), label(next));
       ws = next;
       Git.orca.workspace = next;
-      if (next.status === 'local') { setQuery(next.path); Git.workbench.open(next.path); tell(next); }
+      if (next.status === 'local') { setQuery(next.path); opened = Promise.resolve(Git.workbench.open(next.path)); tell(next); }
       else { setQuery(MARK); Git.store.close(); noRepo(next); }
     }
     const check = () => {
       clearTimeout(timer);
-      timer = setTimeout(async () => { apply(await resolve()); }, 120);
+      timer = setTimeout(async () => { const next = await resolve(); apply(next); follow(next); }, 120);
     };
+    // The agent in front may work in another worktree of this repository (agent-worktree.mjs): the page shows that one,
+    // as if picked from the worktree list. Each answer is followed once, so a worktree the person picks by hand stays
+    // until another agent comes to the front or this one moves. It is kept with the pick (ui/git/worktrees.js).
+    const FOLLOWED = STORAGE_PREFIX + 'agent.followed:' + (view || 'git');
+    let followed = '';
+    try { followed = window.localStorage.getItem(FOLLOWED) || ''; } catch (e) { /* no storage in this frame */ }
+    async function follow(w) {
+      if (editor || w.status !== 'local' || !w.agent) return;
+      await opened.catch(() => {});
+      const WT = Git.worktrees;
+      if (ws.path !== w.path || !WT || !WT.home()) return;
+      const who = w.path + '\n' + (w.agent.id || '') + '\n', to = w.agent.worktree || WT.home();
+      if (who + to === followed) return;
+      // the agent moved while the person works in this page: their half-written message stays, blur asks again
+      if (followed.startsWith(who) && document.hasFocus()) return;
+      followed = who + to;
+      try { window.localStorage.setItem(FOLLOWED, followed); } catch (e) { /* this frame remembers it */ }
+      if (Git.repo.root === to) return;
+      note('agent ' + folderName(Git.repo.root || ''), folderName(to));
+      opened = Promise.resolve(WT.show(to));
+    }
+    window.addEventListener('blur', check);
+    follow(ws);
     try { if (window.orca && window.orca.on) window.orca.on('workspace.changed', check); } catch (e) { /* no workspace events */ }
     // a page that comes back also asks again what the update channel says (the worker reads it now and then)
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { check(); if (Git.update) Git.update.refresh().then(updated); } });

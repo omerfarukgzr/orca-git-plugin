@@ -27,6 +27,7 @@ import { createEnvironment } from './environment.mjs';
 import { createActivity, runtimeLine } from './activity.mjs';
 import { createJournal } from './journal.mjs';
 import { PRODUCT, orcaHome } from './product.mjs';
+import { agentWorktree } from './agent-worktree.mjs';
 import { createTabs } from './tab.mjs';
 import { createStatusItem } from './statusbar.mjs';
 import { createShowPanel, cliPath, pluginKey, COMMAND_ID } from './showpanel.mjs';
@@ -211,7 +212,10 @@ export function start(orca, opts = {}) {
     // comes without the dialog's text can still be explained from the log.
     const line = 'focus: panel id ' + (given === undefined ? 'not sent' : idKind(given && given.workspaceId)) + '; ' + resolutionText(w);
     if (line !== focusLine) { focusLine = line; log(line); activity.note('focus', line.slice(7)); }
-    return w;
+    // `input.agent`: the conversation in front, null for a plain shell; an Orca that does not send it follows nobody
+    if (w.status !== 'local' || !('agent' in input)) return w;
+    const agent = input.agent;
+    return { ...w, agent: { id: (agent && typeof agent.id === 'string' && agent.id) || null, worktree: await agentWorktree(w.path, agent) } };
   });
   // What a problem report carries from the worker (ui/git/report.js through hosts/orca/panel.js): kinds and counts of
   // what Orca says about the focus, never a path, a name or an id. `input.context`: the panel's own reading.
