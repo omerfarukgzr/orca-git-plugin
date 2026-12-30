@@ -8,7 +8,7 @@ import { readStashTrash, restoreStashTrash } from '../stash-trash.js';
 import { readStashList } from '../read/stash.js';
 
 const hasWorktreeTrash = (repo, id) => fs.existsSync(path.join(trashRoot(repo), id, 'manifest.json'));
-import { lstat } from '../fsname.js';
+import { lstat, foldName, sameEntry } from '../fsname.js';
 import {
   refuse, headState, currentOp, unmerged, readStatus, withMessage, checkMessage, tryGit, pathInput, PATHS_FROM_STDIN, trash,
   asJob, failedAfterSaving, isCancel, lateCancel,
@@ -133,7 +133,7 @@ export default [
       const status = await readStatus(ctx);
       const { found, missing } = pick(status, p.paths);
       const restore = [];
-      const remove = [];
+      let remove = [];
       const unstaged = [];
       const unversioned = [];
       const skipped = missing.slice();
@@ -155,6 +155,10 @@ export default [
           await ctx.git(['restore', '--source=HEAD', '--staged', '--worktree', ...PATHS_FROM_STDIN], { input: pathInput(restore) });
         }
         await unstage(ctx, unstaged);
+        // a rename that changed only the case (or the Unicode form) of a name: on a disk that treats both as one entry
+        // the new name is the file that was just restored
+        const at = (x) => lstat(path.join(ctx.repo.root, x));
+        remove = remove.filter((x) => !restore.some((r) => foldName(r) === foldName(x) && sameEntry(at(r), at(x))));
         remove.forEach((x) => removeFromDisk(ctx, x));
       } catch (e) {
         // nothing was thrown away: the entry goes (taken trees go back); git failed half way: the error carries it

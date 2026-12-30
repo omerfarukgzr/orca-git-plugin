@@ -329,9 +329,14 @@
       if (next.status === 'local') { setQuery(next.path); opened = Promise.resolve(Git.workbench.open(next.path)); tell(next); }
       else { setQuery(MARK); Git.store.close(); noRepo(next); }
     }
+    let asked = 0;
     const check = () => {
       clearTimeout(timer);
-      timer = setTimeout(async () => { const next = await resolve(); apply(next); follow(next); }, 120);
+      timer = setTimeout(async () => {
+        const n = ++asked, next = await resolve();
+        if (n !== asked) return;             // a later question is on its way: this answer is of the workspace before
+        apply(next); follow(next);
+      }, 120);
     };
     // The agent in front may work in another worktree of this repository (agent-worktree.mjs): the page shows that one,
     // as if picked from the worktree list. Each answer is followed once, so a worktree the person picks by hand stays
@@ -343,11 +348,14 @@
       if (editor || w.status !== 'local' || !w.agent) return;
       await opened.catch(() => {});
       const WT = Git.worktrees;
-      if (ws.path !== w.path || !WT || !WT.home()) return;
+      // no repository is open (the folder is none): the home known here is the one of the workspace before
+      if (ws.path !== w.path || !WT || !WT.home() || !Git.repo.root) return;
       const who = w.path + '\n' + (w.agent.id || '') + '\n', to = w.agent.worktree || WT.home();
       if (who + to === followed) return;
       // the agent moved while the person works in this page: their half-written message stays, blur asks again
       if (followed.startsWith(who) && document.hasFocus()) return;
+      // an open dialog is about the worktree shown (a merge half done, files to roll back): it stays, blur asks again
+      if (Git.repo.root !== to && Git.openDialogs().some((d) => !d.anyRepo)) return;
       followed = who + to;
       try { window.localStorage.setItem(FOLLOWED, followed); } catch (e) { /* this frame remembers it */ }
       if (Git.repo.root === to) return;

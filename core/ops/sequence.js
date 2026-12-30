@@ -108,7 +108,7 @@ export async function settleSequence(ctx, kind, r, opts = {}) {
         }
         return { result: 'stopped', reason: 'would-overwrite', skipped, current: op.theirs.id, conflicts: [], files: w.files, untracked: w.untracked };
       }
-      if (await indexIsHead(ctx)) {
+      if (isEmptyPick(r) && await indexIsHead(ctx)) {
         // The waiting commit is empty (a revert of something already reverted): skip it and go on with the rest.
         if (op.theirs.id) skipped.push(op.theirs.id);
         r = await continuePending(ctx, kind, false, op.concluded);
@@ -116,7 +116,7 @@ export async function settleSequence(ctx, kind, r, opts = {}) {
       }
       return { result: 'stopped', reason: 'other', skipped, current: op.theirs.id, conflicts: [], stderr: r.stderr || '' };
     }
-    if (await indexIsHead(ctx)) {
+    if (isEmptyPick(r) && await indexIsHead(ctx)) {
       skipped.push(op.theirs.id);
       r = await tryGit(ctx, [kind, '--skip']);
       continue;

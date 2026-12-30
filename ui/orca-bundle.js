@@ -1943,6 +1943,7 @@ return He}()
     });
   }
   S.close = function () {
+    if (Git.closeRepoDialogs) Git.closeRepoDialogs();   // their buttons would run in the repository opened next
     gen++;
     const root = R.root;
     if (root && Git.backend) Git.backend.call('repo.unsubscribe', { repo: root }).catch(() => null);
@@ -2560,11 +2561,12 @@ return He}()
   // ---------------------------------------------------------------- dialogs
   const dialogs = [];
   /** Modal dialog over the page. `o`: { title, content, buttons: [{ label, primary, danger, id, disabled, keepOpen, onClick(dlg) }],
-      left (footer's left side), width, height, className, onClose }. Enter runs the primary button, Esc closes. */
+      left (footer's left side), width, height, className, onClose, anyRepo (stays when the page shows another
+      repository) }. Enter runs the primary button, Esc closes. */
   Git.dialog = function (o) {
     const body = h('div.g-dialog-body', o.content);
     const footer = h('div.g-dialog-footer');
-    const dlg = { closed: false, body, footer, buttons: {} };
+    const dlg = { closed: false, body, footer, buttons: {}, anyRepo: !!o.anyRepo };
     const left = h('div.g-dialog-left', o.left || null);
     footer.appendChild(left);
     (o.buttons || []).forEach((b) => {
@@ -2608,6 +2610,8 @@ return He}()
     return dlg;
   };
   Git.openDialogs = () => dialogs.slice();
+  /** Closes the dialogs that speak of the repository shown (the page goes to another one), the topmost first. */
+  Git.closeRepoDialogs = () => { dialogs.filter((d) => !d.anyRepo).reverse().forEach((d) => d.close()); };
 
   /** Yes/No style question. Resolves through `onYes`. */
   Git.confirm = function (o) {
@@ -5498,6 +5502,8 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     '{0} has changed on disk. Try again.': '{0} diskte değişti. Yeniden dene.',
     'Revision not found: {0}': 'Böyle bir dal, etiket ya da commit yok: {0}', 'This is not a valid branch or tag name': 'Bu ad geçerli bir dal ya da etiket adı değil',
     'The path is not valid': 'Yol geçerli değil',
+    'This notification is about {0}. Show that folder first, then try again.': 'Bu bildirim {0} klasörüyle ilgili. Önce o klasörü aç, sonra yeniden dene.',
+    '{0} finished in {1}': '{0}: {1} klasöründe bitti',
     'The current branch changed after the dialog opened ({0} → {1}). Nothing was done.': 'Pencere açıldıktan sonra geçerli dal değişti ({0} → {1}). Hiçbir şey yapılmadı.',
   });
 
@@ -5509,8 +5515,12 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     // The same command again while it runs (a second click, Enter held) is one run with one result. Another command
     // is never answered with a running one's result: under an explicit `id` (a group that must not overlap: 'op',
     // 'push', 'update'…) it is turned away with a notice and null; without an `id` it simply runs (the engine queues).
-    const key = o.method + '\n' + JSON.stringify(o.params || {});
+    const root = R.root;
+    const key = root + '\n' + o.method + '\n' + JSON.stringify(o.params || {});
     const id = o.id || key;
+    // The page went to another repository while the command ran: what would follow it (the next command of a chain, a
+    // dialog, the commit field) is about the one it ran in. It is told, and the caller gets null.
+    const left = () => !!root && R.root !== root;
     const cur = runs.get(id);
     if (cur) {
       if (cur.key === key) return cur.p;
@@ -5520,12 +5530,17 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     const p = (async () => {
       Git.emit('busy', { running: A.running().concat(id) });
       try {
-        return await Git.backend.call(o.method, Object.assign({ repo: R.root }, o.params || {}));
+        const res = await Git.backend.call(o.method, Object.assign({ repo: root }, o.params || {}));
+        if (!left()) return res;
+        if (!o.quiet) Git.notify({ kind: 'info', root, title: t('{0} finished in {1}', o.title || t('Git operation'), folderOf(root)), actions: res && res.trash && res.trash.id ? [{ label: t('Restore'), run: () => A.restoreTrash(res.trash) }] : null });
+        return null;
       } catch (err) {
         // What a failed or cancelled operation had already saved (data.trash) or stashed (data.autostash) is offered on
         // whatever notification the command shows for the error: once, here, for every command.
         extras = savedExtras(err);
+        if (extras) extras.root = root;
         try {
+          if (left()) { if (!o.quiet) A.errorNotice(err, o.title, o.failTitle); return null; }
           if (o.refused && err && err.code === 'refused' && o.refused(err.data && err.data.reason, err)) return null;
           if (err && err.code === 'cancelled' && o.cancelTitle) { A.info(o.cancelTitle); return null; }
           if (o.onError && o.onError(err)) return null;
@@ -5533,12 +5548,14 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
           return null;
         } finally {
           // the command showed nothing (quiet, or a handler without a notice): the saved content still gets its own
-          const left = extras;
+          const rest = extras;
           extras = null;
-          if (left) Git.notify({ kind: 'warning', sticky: true, title: t(err && err.code === 'cancelled' ? '{0} cancelled' : '{0} failed', o.title || t('Git operation')), text: left.text, actions: left.actions });
+          if (rest) Git.notify({ kind: 'warning', sticky: true, title: t(err && err.code === 'cancelled' ? '{0} cancelled' : '{0} failed', o.title || t('Git operation')), root, text: rest.text, actions: rest.actions });
         }
       } finally {
         runs.delete(id);
+        // a repository the page left tells no more about its jobs
+        if (left()) jobs.forEach((j, job) => { if (j.root === root) endJob(job, j); });
         Git.emit('busy', { running: A.running() });
       }
     })();
@@ -5547,7 +5564,8 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
   };
 
   // ---------------------------------------------------------------- saved content on a failure
-  let extras = null;            // set while A.run handles an error: { text, actions } for the notification it shows
+  const folderOf = (root) => String(root).replace(/\/+$/, '').split('/').pop();
+  let extras = null;            // set while A.run handles an error: { text, actions, root } for the notification it shows
   /** What a `git_failed` / `cancelled` error says was kept (docs/PROTOCOL.md Errors): `data.trash` (Restore) and
       `data.autostash` ('stashed' | 'conflicts': the local changes are stash@{0}). Null when neither. */
   function savedExtras(err) {
@@ -5559,13 +5577,23 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     return lines.length ? { text: lines.join('\n'), actions } : null;
   }
   const baseNotify = Git.notify;
+  /** `n.root`: the repository the notification speaks of (default: the one shown). Its actions run only there. */
   Git.notify = function (n) {
+    let root = (n && n.root) || R.root;
     if (extras && n && !n.progress && /^(error|warning|info)$/.test(n.kind || 'info')) {
       const x = extras;
       extras = null;
+      root = x.root;
       n.text = n.text ? n.text + '\n' + x.text : x.text;
       n.actions = (n.actions || []).concat(x.actions);
       n.sticky = true;
+    }
+    if (root && n && n.actions && !n.progress) {
+      n.actions = n.actions.filter(Boolean).map((a) => Object.assign({}, a, { keep: true, run: () => {
+        if (R.root !== root) { A.info(t('This notification is about {0}. Show that folder first, then try again.', folderOf(root))); return; }
+        if (!a.keep) n.close();
+        a.run();
+      } }));
     }
     return baseNotify(n);
   };
@@ -5583,12 +5611,18 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     j.n = Git.notify({ kind: 'info', title: t(j.title || 'Git operation'), progress: true, sticky: true,
       actions: j.cancellable ? [{ label: t('Cancel'), keep: true, run: cancelJob(id) }] : null });
   }
+  function endJob(id, j) {
+    j.ended = true;
+    clearTimeout(j.timer);
+    if (j.n) j.n.close();
+    jobs.delete(id);
+  }
   Git.on('job', (ev) => {
     if (!ev) return;
     let j = jobs.get(ev.job);
     if (ev.state === 'running') {
       if (!j && !runs.size) return;
-      if (!j) { j = { title: ev.title, cancellable: !!ev.cancellable, n: null, timer: null }; jobs.set(ev.job, j); j.timer = setTimeout(() => showJob(ev.job), JOB_DELAY); return; }
+      if (!j) { j = { title: ev.title, cancellable: !!ev.cancellable, n: null, timer: null, root: R.root }; jobs.set(ev.job, j); j.timer = setTimeout(() => showJob(ev.job), JOB_DELAY); return; }
       // became cancellable: the balloon gets its Cancel; no longer cancellable (git's own work is done, the engine
       // finishes up): the balloon stays as it is, a late Cancel is answered `cancelled: false` and the result follows
       if (!j.cancellable && ev.cancellable) {
@@ -5597,11 +5631,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       } else j.cancellable = !!ev.cancellable;
       return;
     }
-    if (!j) return;
-    j.ended = true;
-    clearTimeout(j.timer);
-    if (j.n) j.n.close();
-    jobs.delete(ev.job);
+    if (j) endJob(ev.job, j);
   });
   Git.on('progress', (ev) => {
     const j = ev && jobs.get(ev.job);
@@ -8962,7 +8992,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       return (at < 0 ? facts.head : facts.head.slice(0, at)).concat(facts.tail.length ? ['[timeline] newest first'].concat(facts.tail) : [], at < 0 ? [] : facts.head.slice(at));
     };
     const report = (extra) => Object.assign({ what: field.input.value, environment: facts.environment, lines: facts.lines, log: fullLog() }, extra);
-    dlg = Git.dialog({ title: t('Report a Problem'), width: 560, className: 'g-report-dlg', content,
+    dlg = Git.dialog({ title: t('Report a Problem'), anyRepo: true, width: 560, className: 'g-report-dlg', content,
       onClose: () => { if (P) P.dispose(sent); },
       buttons: [{ label: t('Cancel') },
         { label: t('Copy'), id: 'g-report-copy', disabled: true, keepOpen: true, onClick: () => {
@@ -13410,6 +13440,25 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
   });
   if (!('kept' in S)) { S.kept = null; S.underMerge = null; }
 
+  // The message, the ticks and Amend belong to the repository (a worktree is one of its own) they were made in: another
+  // one shown in this page has its own, and coming back finds them as they were.
+  const drafts = new Map();     // root -> the fields below
+  let draftOf = null;
+  const blankDraft = () => ({ included: new Set(), amend: false, saved: '', savedKept: null, amendInfo: null, message: '', error: null,
+    check: null, mergeMessage: null, underMerge: null, kept: null, conflictsSeen: new Set() });
+  Git.on('change', () => {
+    if (!R.root || R.version === -1 || R.root === draftOf) return;   // -1: opening, its state is not here yet
+    if (draftOf) {
+      const was = blankDraft();
+      Object.keys(was).forEach((k) => { was[k] = S[k]; });
+      drafts.set(draftOf, was);
+      Object.assign(S, drafts.get(R.root) || blankDraft());
+      C.setMessage(S.message);
+      if (S.amend) C.reloadAmend(true);
+    }
+    draftOf = R.root;
+  });
+
   // ---------------------------------------------------------------- message
   // Three kinds of text in the field: a draft (what the user typed or picked from the history), the message kept after
   // a commit (IntelliJ leaves the committed message in the field; S.kept), and a message git prepared (op.message /
@@ -13510,6 +13559,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
 
   // ---------------------------------------------------------------- following the snapshot
   C.follow = function () {
+    if (R.version === -1) return;   // a repository is opening: no changes known yet is not "no changes"
     const alive = new Set();
     R.local.forEach((f) => { alive.add(f.path); if (f.oldPath) alive.add(f.oldPath); });
     const conflicts = Git.conflicts();

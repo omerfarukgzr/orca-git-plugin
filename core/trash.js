@@ -93,7 +93,9 @@ export function saveTrash(repo, paths, op, opts = {}) {
   for (const raw of paths) {
     const rel = clean(raw);
     if (!rel) continue;
-    if (opts.blockers !== false) { const b = blockerOf(repo, rel); if (b) add(b); }
+    // Nothing of this repository lies behind a file or a symlink: what a link leads to is someone else's content.
+    const b = blockerOf(repo, rel);
+    if (b) { if (opts.blockers !== false) add(b); continue; }
     const below = [];
     expand(repo, rel, below);
     below.forEach(add);
@@ -109,20 +111,27 @@ export function saveTrash(repo, paths, op, opts = {}) {
   const dir = path.join(trashRoot(repo), id);
   fs.mkdirSync(dir, { recursive: true });
   const files = [];
-  list.forEach((e, n) => {
-    const abs = safeAbs(repo, e.rel);
-    const st = fs.lstatSync(abs);
-    if (e.tree) {
-      const moved = inside(e.rel, take);
-      if (moved) moveTree(abs, path.join(dir, String(n))); else copyTree(abs, path.join(dir, String(n)));
-      files.push({ path: e.rel, kind: 'tree', mode: st.mode & 0o777, blob: String(n), moved });
-    } else if (st.isSymbolicLink()) files.push({ path: e.rel, kind: 'symlink', target: fs.readlinkSync(abs) });
-    else {
-      fs.copyFileSync(abs, path.join(dir, String(n)));
-      files.push({ path: e.rel, kind: 'file', mode: st.mode & 0o777, blob: String(n) });
-    }
-  });
-  writeManifest(repo, id, { id, time: now, op: op || null, files });
+  const manifest = { id, time: now, op: op || null, files };
+  try {
+    list.forEach((e, n) => {
+      const abs = safeAbs(repo, e.rel);
+      const st = fs.lstatSync(abs);
+      if (e.tree) {
+        const moved = inside(e.rel, take);
+        files.push({ path: e.rel, kind: 'tree', mode: st.mode & 0o777, blob: String(n), moved });
+        if (moved) moveTree(abs, path.join(dir, String(n))); else copyTree(abs, path.join(dir, String(n)));
+      } else if (st.isSymbolicLink()) files.push({ path: e.rel, kind: 'symlink', target: fs.readlinkSync(abs) });
+      else {
+        fs.copyFileSync(abs, path.join(dir, String(n)));
+        files.push({ path: e.rel, kind: 'file', mode: st.mode & 0o777, blob: String(n) });
+      }
+    });
+    writeManifest(repo, id, manifest);
+  } catch (e) {
+    // the operation does not run: the trees taken so far go back
+    discard(repo, manifest);
+    throw e;
+  }
   if (opts.prune !== false) pruneTrash(repo, now);
   return summary({ id, files });
 }
@@ -161,9 +170,30 @@ export function listTrash(repo) {
     try {
       const m = JSON.parse(fs.readFileSync(path.join(trashRoot(repo), n, 'manifest.json'), 'utf8'));
       out.push({ id: m.id, time: m.time, op: m.op, files: m.files.map((f) => f.path) });
-    } catch { out.push({ id: n, time: 0, op: null, files: [] }); }
+    } catch { out.push({ id: n, time: parseInt(n, 36), op: null, files: [] }); }   // no manifest: its id says when
   }
   return out.sort((a, b) => b.time - a.time || (a.id < b.id ? 1 : -1));
+}
+
+/**
+ * Puts back the trees the entry `m` moved away and removes it. A tree that cannot go back (its place is taken, the disk
+ * refuses) keeps the entry: it is the only copy.
+ */
+function discard(repo, m) {
+  const dir = path.join(trashRoot(repo), m.id);
+  let kept = false;
+  for (const f of m.files) {
+    if (f.kind !== 'tree' || !f.moved || f.restored || !lstat(path.join(dir, f.blob))) continue;
+    const abs = path.join(repo.root, f.path);
+    try {
+      if (lstat(abs)) { kept = true; continue; }
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      moveTree(path.join(dir, f.blob), abs);
+      f.restored = true;
+    } catch { kept = true; }
+  }
+  if (!kept) { fs.rmSync(dir, { recursive: true, force: true }); return; }
+  try { writeManifest(repo, m.id, m); } catch { /* the disk is full: the trees stay in the entry's folder */ }
 }
 
 /**
@@ -172,18 +202,9 @@ export function listTrash(repo) {
  */
 export function dropTrash(repo, id) {
   if (typeof id !== 'string' || !ID_RE.test(id)) return;
-  const dir = path.join(trashRoot(repo), id);
-  try {
-    const m = readManifest(repo, id);
-    for (const f of m.files) {
-      if (f.kind !== 'tree' || !f.moved || f.restored) continue;
-      const abs = path.join(repo.root, f.path);
-      if (lstat(abs)) continue;
-      fs.mkdirSync(path.dirname(abs), { recursive: true });
-      moveTree(path.join(dir, f.blob), abs);
-    }
-  } catch { /* nothing to put back */ }
-  fs.rmSync(dir, { recursive: true, force: true });
+  let m;
+  try { m = readManifest(repo, id); } catch { return; }
+  discard(repo, m);
 }
 
 /**
@@ -274,8 +295,12 @@ export function restoreTrash(repo, id, opts = {}) {
   m.files.forEach((f) => safeAbs(repo, f.path)); // every path must still be inside the work tree
   const blocked = [];
   const plan = [];
+  // an entry of an earlier version may list what lay behind a symlink: writing it back would go through the link
+  const links = m.files.filter((f) => f.kind === 'symlink').map((f) => f.path + '/');
   for (const f of m.files) {
     if (opts.only && !opts.only.includes(f.path)) continue;
+    const link = links.find((l) => f.path.startsWith(l));
+    if (link) { blocked.push({ path: f.path, reason: 'file', by: link.slice(0, -1) }); continue; }
     if (f.kind === 'tree' && (f.restored || !lstat(path.join(dir, f.blob)))) { blocked.push({ path: f.path, reason: 'gone', by: null }); continue; }
     const way = inTheWayOf(repo, f);
     const stop = way.find((w) => w.kind === 'special') || way.find((w) => !w.same && !tracked(w.by, w.kind === 'folder'));
