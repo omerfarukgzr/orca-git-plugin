@@ -2126,3 +2126,81 @@ textarea.gm-edit:focus-visible { outline: none; }   /* the caret shows the focus
 .glr-repo, .glr-versions { flex-direction: column; }
 .glr-affected { height: 100%; min-height: 0; }
 .glr-affected-dlg .g-dialog-body { display: flex; flex-direction: column; min-height: 0; flex: 1 1 0; padding: 0; }
+/* ==== css/light.css ==== */
+/* The light scheme (data-git-scheme="light" on <html>, workbench.js applyScheme): only colours, for both skins. Loaded
+   last. First the default skin's light palette and what both skins share, then IntelliJ's New UI light values. */
+:root[data-git-scheme="light"] {
+  color-scheme: light;
+  /* tokens.css */
+  --sidebar: #fbfaf8; --stage: #ffffff; --sh-group: #eceae5; --cv-seg-on: #dedbd4; --well: #f0eeea;
+  --text: #1f1e1c; --text-rgb: 31, 30, 28; --dim: rgba(31, 30, 28, .74); --faint: rgba(31, 30, 28, .45);
+  --cv-dim: #5f5d58; --shell-text: #6e6c66; --tab-text: #55534e; --quiet: #85827b; --cv-faint: #7a7770; --app-ic: #4b4a46;
+  --hover: rgba(0, 0, 0, .05); --placeholder: rgba(0, 0, 0, .6);
+  --white-rgb: 0, 0, 0;                    /* the overlay on a surface: darker here */
+  --black-rgb: 110, 102, 88;               /* edges and shadows of menus */
+  --line: rgba(0, 0, 0, .08); --cv-line: rgba(0, 0, 0, .1); --col-line: rgba(0, 0, 0, .07); --sh-press: rgba(0, 0, 0, .06);
+  --select: rgba(47, 111, 228, .14); --accent: #0a6fe8; --sh-red: #c9302c; --cv-add: #1f8a45; --warning: #a85a0c;
+  --usage-high: #a87400; --in-use: #1f62c7; --update-dot: #2f6fe4; --update-text: #1f4fa8; --update-button: #2f6fe4; --system-orange: #a85a0c;
+  --win-shadow: rgba(60, 54, 44, .2); --native-menu: rgba(251, 250, 248, .94);
+  --code-bg: #ffffff; --code-fg: #1f1f1f; --code-gutter: #767676; --code-keyword: #0000ff; --code-control: #af00db; --code-string: #a31515;
+  --code-number: #098658; --code-comment: #008000; --code-function: #795e26; --code-type: #267f99; --code-variable: #001080;
+  /* git.css */
+  --g-panel: #f6f5f2; --g-editor: #ffffff; --g-raised: #eae8e3; --g-line: rgba(0, 0, 0, .09); --g-line-strong: rgba(0, 0, 0, .15);
+  --g-text: #1f1e1c; --g-dim: #5f5d58; --g-muted: #6e6c66; --g-disabled: rgba(31, 30, 28, .42); --g-icon: #4b4a46;
+  --g-hover: rgba(0, 0, 0, .05); --g-press: rgba(0, 0, 0, .1); --g-select: rgba(47, 111, 228, .18); --g-select-idle: rgba(0, 0, 0, .07);
+  --g-accent: #2f6fe4; --g-accent-soft: rgba(47, 111, 228, .12); --g-accent-line: rgba(47, 111, 228, .45); --g-link: #1f62c7; --g-focus: #0a6fe8;
+  --g-shadow: 0 14px 40px rgba(60, 54, 44, .22), 0 2px 8px rgba(60, 54, 44, .14); --g-scrim: rgba(40, 36, 30, .25);
+  --g-btn-primary-bg: #2a2927; --g-btn-primary-fg: #ffffff; --g-btn-bg: #ffffff; --g-btn-border: rgba(0, 0, 0, .16);
+  --g-field-bg: #ffffff; --g-field-border: rgba(0, 0, 0, .16); --g-check-border: rgba(0, 0, 0, .38);
+  --g-modified: #0a55c4; --g-added: #0a7700; --g-deleted: #6c707e; --g-unversioned: #a33a0a; --g-conflict: #c7222f; --g-ignored: #85571f; --g-merged: #8a2ba8;
+  --g-diff-mod: #e1ebf8; --g-diff-mod-word: #c2d8f2; --g-diff-mod-stripe: #8fb0dc;
+  --g-diff-ins: #e4f5e4; --g-diff-ins-word: #bee6be; --g-diff-ins-stripe: #7fc587;
+  --g-diff-del: #ececec; --g-diff-del-word: #d6d6d6; --g-diff-del-stripe: #ababab;
+  --g-diff-conflict: #ffe9e4; --g-diff-conflict-word: #ffd5cc; --g-diff-conflict-stripe: #e88f7c;
+  --g-ref-head: #d99a00; --g-ref-local: #208a3c; --g-ref-remote: #834df0; --g-ref-tag: #6c707e; --g-incoming: #3574f0; --g-outgoing: #208a3c;
+  --g-favorite: #d99a00; --g-graph-default: #1f1e1c; --g-current-branch-row: rgba(47, 111, 228, .07);
+  --g-info: #3574f0; --g-ok: #208a3c; --g-warn: #a66a00; --g-error: #c7222f;
+  /* git-diff.css: VS Code Light+ */
+  --gd-text: #1f1f1f; --gd-num: #767676; --gd-num-cur: #1f1f1f; --gd-rule: var(--g-line); --gd-wave: rgba(0, 0, 0, .28);
+  --gd-bar-bg: var(--g-panel); --gd-bar-line: var(--g-line-strong); --gd-seg-line: var(--g-line-strong);
+  --gd-tok-keyword: #0000ff; --gd-tok-string: #a31515; --gd-tok-number: #098658; --gd-tok-comment: #008000; --gd-tok-function: #795e26;
+  --gd-tok-type: #267f99; --gd-tok-variable: #001080; --gd-tok-meta: #af00db; --gd-tok-tag: #800000; --gd-tok-attr: #c00000;
+  --gd-tok-selector: #800000; --gd-tok-heading: #800000; --gd-tok-code: #a31515; --gd-tok-doc: #008000;
+  /* the file view */
+  --fv-mark-add: #5fad65; --fv-mark-mod: #7fa6e6; --fv-mark-del: #9a9ea8; --fv-cur-row: rgba(0, 0, 0, .04);
+  --fv-ann-1: #b3cbf5; --fv-ann-2: #ccdcf8; --fv-ann-3: #dde7fb; --fv-ann-4: #ebf1fd; --fv-ann-5: #f5f8fe; --fv-ann-text: #565967; --fv-ann-last: #1f1e1c;
+  /* branches popup */
+  --gb-popup-rule: rgba(0, 0, 0, .1); --gb-split-rule: rgba(255, 255, 255, .28);
+  /* merge tool */
+  --gm-mod: #c2d8f2; --gm-ins: #bee6be; --gm-del: #d6d6d6; --gm-conflict: #ffd5cc;
+  --gm-mod-stripe: #8fb0dc; --gm-ins-stripe: #7fc587; --gm-del-stripe: #ababab; --gm-conflict-stripe: #e88f7c;
+  --gm-line-no: #767676; --gm-fold: rgba(0, 0, 0, .25); --gm-hint-bg: #e6f4e7; --gm-hint-line: #a8d6ad; --gm-unresolved: #c7222f; --gm-resolved: #208a3c;
+  --gm-badge: rgba(0, 0, 0, .09); --gm-node: #818594;
+  --gm-syn-keyword: #0000ff; --gm-syn-string: #a31515; --gm-syn-comment: #008000; --gm-syn-number: #098658; --gm-syn-name: #795e26;
+  --gm-syn-attr: #001080; --gm-syn-type: #267f99; --gm-syn-meta: #af00db;
+  /* icons.js (the names are the dark values): IntelliJ's light icon palette */
+  --ic-ced0d6: #6c707e; --ic-868a91: #a8adbd; --ic-b4b8bf: #818594; --ic-6f737a: #a8adbd; --ic-43454a: #ebecf0; --ic-2b2d30: #ffffff;
+  --ic-548af7: #3574f0; --ic-25324d: #edf3ff; --ic-57965c: #208a3c; --ic-253627: #f2fcf3; --ic-db5c5c: #db3b4b; --ic-bd5757: #db3b4b;
+  --ic-5e3838: #fff2f3; --ic-7a4343: #fad4d8; --ic-9c4e4e: #e55765; --ic-f2c55c: #d99a00; --ic-5e4d33: #fff6de; --ic-c77d55: #e66d17;
+}
+:root[data-git-skin="intellij"][data-git-scheme="light"] {
+  --g-panel: #f7f8fa; --g-raised: #ebecf0; --g-line: #ebecf0; --g-line-strong: #d3d5db; --g-text: #000000; --g-dim: #5f6373; --g-muted: #6c707e;
+  --g-disabled: #a8adbd; --g-icon: #6c707e; --g-hover: #ebecf0; --g-press: #dfe1e5; --g-select: #d4e2ff; --g-select-idle: #dfe1e5;
+  --g-accent: #3574f0; --g-accent-soft: #edf3ff; --g-accent-line: #a0bdf8; --g-link: #315fbd; --g-focus: #3574f0;
+  --g-btn-primary-bg: #3369d6; --g-btn-border: #c9ccd6; --g-field-border: #c9ccd6; --g-check-border: #a8adbd; --g-graph-default: #000000;
+  --g-current-branch-row: rgba(53, 116, 240, .07); --gl-ref-fg: var(--g-muted); --gl-merge-fg: var(--g-muted);
+  --gd-text: #080808; --gd-rule: #ebecf0; --gd-wave: #a8adbd; --gd-bar-bg: #ffffff; --gd-bar-line: #d3d5db; --gd-seg-line: #a8adbd;
+  --gd-tok-keyword: #0033b3; --gd-tok-string: #056613; --gd-tok-number: #1750eb; --gd-tok-comment: #6b6b6b; --gd-tok-function: #00627a;
+  --gd-tok-type: #000000; --gd-tok-variable: #871094; --gd-tok-meta: #7d6c0a; --gd-tok-tag: #0033b3; --gd-tok-attr: #174ad4;
+  --gd-tok-selector: #0033b3; --gd-tok-heading: #871094; --gd-tok-code: #067d17; --gd-tok-doc: #757575;
+  --fv-cur-row: #f5f8fe; --gb-popup-rule: #ebecf0; --gb-split-rule: #83acfc;
+  --gm-badge: #dfe1e5; --gm-badge-on: #d4e2ff; --gm-badge-on-text: #315fbd; --gm-chip: #ebecf0; --gm-reworded: #315fbd; --gm-fold: #a8adbd;
+  --gm-syn-keyword: #0033b3; --gm-syn-string: #067d17; --gm-syn-comment: #757575; --gm-syn-number: #1750eb; --gm-syn-name: #00627a;
+  --gm-syn-attr: #871094; --gm-syn-type: #000000; --gm-syn-meta: #7d6c0a;
+}
+:root[data-git-scheme="light"] :is(.g-root, .g-popup, .g-dialog) ::-webkit-scrollbar-thumb { background-color: rgba(0, 0, 0, .2); }
+:root[data-git-scheme="light"] :is(.g-root, .g-popup, .g-dialog) ::-webkit-scrollbar-thumb:hover { background-color: rgba(0, 0, 0, .34); }
+:root[data-git-skin="intellij"][data-git-scheme="light"] .g-balloon { background: #ffffff; }
+:root[data-git-scheme="light"] .gl-period input { color-scheme: light; }
+/* Chinese stands upright in a vertical label: turned half round it would be upside down */
+.gl-bstrip-label:lang(zh) { transform: none; }

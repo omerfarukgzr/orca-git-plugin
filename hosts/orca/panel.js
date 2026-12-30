@@ -336,6 +336,8 @@
         const n = ++asked, next = await resolve();
         if (n !== asked) return;             // a later question is on its way: this answer is of the workspace before
         apply(next); follow(next);
+        // Orca may list a workspace a moment after it came to the front
+        if ((next.status === 'unmatched' || next.status === 'error') && !document.hidden) timer = setTimeout(check, 10000);
       }, 120);
     };
     // The agent in front may work in another worktree of this repository (agent-worktree.mjs): the page shows that one,
@@ -364,6 +366,7 @@
     }
     window.addEventListener('blur', check);
     follow(ws);
+    if (ws.status === 'unmatched' || ws.status === 'error') timer = setTimeout(check, 3000);
     try { if (window.orca && window.orca.on) window.orca.on('workspace.changed', check); } catch (e) { /* no workspace events */ }
     // a page that comes back also asks again what the update channel says (the worker reads it now and then)
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { check(); if (Git.update) Git.update.refresh().then(updated); } });

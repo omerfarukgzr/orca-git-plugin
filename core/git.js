@@ -79,10 +79,16 @@ const LOCALE_SET = new Set(['LANGUAGE', 'LC_MESSAGES', 'LC_CTYPE', 'LC_NUMERIC',
 const REDIRECT_RE = /^(GIT_CONFIG_(KEY|VALUE)_\d+|GIT_TRACE.*)$/;
 
 /** The host environment without the variables that could move git to another repository. */
-export function cleanEnv(source = process.env) {
+export function cleanEnv(source = process.env, platform = process.platform) {
   const env = {};
   for (const [k, v] of Object.entries(source)) if (!REDIRECT_SET.has(k) && !REDIRECT_RE.test(k) && !LOCALE_SET.has(k)) env[k] = v;
   if (source[PRODUCT.ceilingEnv]) env.GIT_CEILING_DIRECTORIES = source[PRODUCT.ceilingEnv];
+  // Windows' own ssh.exe exits at once, without a word, when %ProgramData% is missing, and Orca before 1.4.307 does not
+  // pass it on to a plugin's worker: fetch, pull and push over SSH failed for whoever has core.sshCommand set to it.
+  if (platform === 'win32') {
+    const has = (name) => Object.keys(env).find((k) => k.toUpperCase() === name);
+    if (!has('PROGRAMDATA')) env.ProgramData = (env[has('SYSTEMDRIVE')] || 'C:') + '\\ProgramData';
+  }
   return env;
 }
 

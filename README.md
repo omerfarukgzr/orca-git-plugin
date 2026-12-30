@@ -50,8 +50,10 @@ Needs Orca 1.4.248 or newer and `git` on the `PATH`. Developed and tested on mac
 - **Updates**: when a newer version is out, the ⋮ button carries a dot and its menu a row "Update to …". When your
   version has a serious problem that a newer one fixes, a dialog asks you to update, at most once a day. Nothing is
   ever locked: "Later" closes it and the panels work as before.
-- English by default; Turkish can be chosen in the ⋮ menu at the top right of each panel, which also names the
-  installed version.
+- **Light and dark**: the panels follow Orca's own theme; Light, Dark and the IntelliJ look can be picked in the ⋮ menu at
+  the top right of each panel.
+- English by default (简体中文 on a system in Simplified Chinese); Türkçe and 简体中文 can be chosen in the same ⋮ menu, which
+  also names the installed version.
 - **Your editor font**: diffs, the file view with blame and the Console use the font family, size and line height of
   Orca's file editor (Settings, editor zoom included) and follow it when it changes (Orca 1.4.256 or newer; older
   versions keep the plugin's own font).
