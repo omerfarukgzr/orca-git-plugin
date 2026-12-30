@@ -791,6 +791,10 @@ body { background: var(--g-panel); color: var(--g-text); overflow: hidden; }
   .wb-single > .wb-rhead:has(> .wb-repo:not([hidden])):has(> .wb-widget) > .wb-rhead-tabs[hidden] { display: none; }
   .wb-single > .wb-rhead:has(> .wb-repo:not([hidden])):has(> .wb-widget) > .wb-repo,
   .wb-single > .wb-rhead:has(> .wb-repo:not([hidden])):has(> .wb-widget) > .wb-widget { order: 2; }
+  /* That line stays one line: a long branch name ends in "…" (its button's tooltip has it whole) instead of wrapping
+     to a third one, and a long project name leaves it room. */
+  .wb-single > .wb-rhead:has(> .wb-repo:not([hidden])) > .wb-widget { flex: 1 1 0; min-width: 80px; }
+  .wb-single > .wb-rhead:has(> .wb-widget) > .wb-repo:not(.wb-wt) { max-width: 45%; }
 }
 .wp-name { font-weight: 600; flex: none; }
 
