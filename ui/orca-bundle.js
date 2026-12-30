@@ -2918,6 +2918,18 @@ return He}()
     'Follow the app': '跟随应用',
     'Dark': '深色',
     'Light': '浅色',
+    'Show Branch Changes': '显示分支更改',
+    'Branch Changes': '分支更改',
+    'since': '自',
+    'Compare with another branch': '与其他分支比较',
+    'Pick a branch…': '选择分支…',
+    'No branch to compare with was found.': '未找到可比较的分支。',
+    'No changes since {0}': '自 {0} 以来没有更改',
+    'This branch and {0} have no common commit.': '此分支与 {0} 没有共同的提交。',
+    '1 file has changes not committed yet': '1 个文件有尚未提交的更改',
+    '{0} files have changes not committed yet': '{0} 个文件有尚未提交的更改',
+    'Remote Branches': '远程分支',
+    'Local Branches': '本地分支',
   });
 })();
 ;
@@ -7433,7 +7445,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
   A.checkinProject = function () {
     if (Git.frame && Git.frame.showRight && Git.workbench && Git.workbench.mode !== 'single') Git.frame.showRight('commit');
     const C = Git._commit;
-    if (C && C.S) { Git.localChanges().forEach((f) => C.S.included.add(f.path)); if (C.refresh) C.refresh(); if (C.ui) C.ui.msg.focus(); }
+    if (C && C.S) { Git.localChanges().forEach((f) => C.S.included.add(f.path)); if (C.refresh) C.refresh(); if (C.ui) C.focusMessage(); }
   };
   /** Commit File… (CheckinFiles): exactly these files ticked, the message field focused. */
   A.commitFiles = function (paths) {
@@ -7444,7 +7456,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     paths.forEach((p) => { if (Git.localFile(p)) C.S.included.add(p); });
     if (C.refresh) C.refresh();
     Git.emit('included');
-    if (C.ui) C.ui.msg.focus();
+    if (C.ui) C.focusMessage();
   };
   let newTabs = 0;
   /** Show Diff in a New Tab: the local diff in a tab of its own (the shared "Commit: <file>" tab stays as it is). */
@@ -14968,6 +14980,223 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
   };
 })();
 ;
+/* ==== git/branch-changes.js ==== */
+/* Branch Changes: the Commit view's second face (the toolbar's branch button): every file that differs from where the
+   branch left another one (origin/main unless picked), committed or not (changes.sinceBranch). For looking only: no
+   ticks, no commit, no rollback. The commit list and the message field stay in the page, hidden, so nothing typed is lost.
+     Git._commit.branch(el, tools) -> { on(), set(on), refresh(), reload(), tree, diff(), locate(path) }
+       `tools`: { onChange() } called after the view was switched or read again */
+(function () {
+  'use strict';
+  const Git = window.Git;
+  const h = Git.h, t = (...a) => Git.t(...a);
+  const R = Git.repo, A = Git.actions;
+  const C = (Git._commit = Git._commit || {});
+  const prefs = () => Git.host.prefs;
+
+  Git.addTR({
+    'Show Branch Changes': 'Dalda değişenleri göster', 'Branch Changes': 'Dalda değişenler', 'since': 'şundan beri:',
+    'Compare with another branch': 'Başka bir dalla karşılaştır', 'Pick a branch…': 'Dal seç…',
+    'No branch to compare with was found.': 'Karşılaştırılacak dal bulunamadı.', 'No changes since {0}': '{0} dalından beri değişiklik yok',
+    'This branch and {0} have no common commit.': 'Bu dalın {0} ile ortak commit\'i yok.',
+    '1 file has changes not committed yet': '1 dosyada henüz commit edilmemiş değişiklik var',
+    '{0} files have changes not committed yet': '{0} dosyada henüz commit edilmemiş değişiklik var',
+    'Not committed yet': 'Henüz commit edilmedi', 'Remote Branches': 'Uzak dallar', 'Local Branches': 'Yerel dallar',
+  });
+
+  // The switch outlives a rebuild of the frame (skin, language); a new page starts at the commit list.
+  let on = false;
+  const BASES = 'commit.branchBase', BASES_MAX = 200;
+  /** The picked base is kept per repository and branch (its worktrees share it). */
+  const baseKey = () => (R.commonDir || R.root) + '\n' + (R.head.branch || '');
+  const bases = () => { const v = prefs().get(BASES, []); return Array.isArray(v) ? v.filter(Array.isArray) : []; };
+  const pickedBase = () => { const e = bases().find((x) => x[0] === baseKey()); return e ? e[1] : null; };
+  function keepBase(ref) {
+    const rest = bases().filter((x) => x[0] !== baseKey());
+    prefs().set(BASES, (ref ? [[baseKey(), ref]] : []).concat(rest).slice(0, BASES_MAX));
+  }
+
+  C.branch = function (el, tools) {
+    const EMPTY = { from: null, files: [], total: 0, added: 0, deleted: 0 };
+    const WALK_MAX = 400;                               // files handed to the diff tab for Compare Next File, around the opened one
+    let data = null, failed = null, root = null, sorted = [], running = false, again = false, timer = 0, took = 0;
+    const countText = (n) => (n === 1 ? t('1 file') : t('{0} files', n));
+    const grouped = () => C.S.group;
+    const counts = (add, del) => [add ? h('span.gc-lines-add', '+' + add) : null, add && del ? ' ' : null, del ? h('span.gc-lines-del', '−' + del) : null];
+    const label = () => (data && data.base ? data.base.replace(/^refs\/(heads|remotes|tags)\//, '') : '');
+
+    // ---------------------------------------------------------------- reading
+    /** Another repository in the page: nothing of the last one stays on screen. */
+    function follow() { if (root !== R.root) { root = R.root; data = failed = null; sorted = []; } }
+    /** One read at a time: what changes meanwhile is read once more when it ends. */
+    function load() {
+      clearTimeout(timer);
+      timer = 0;
+      if (!on || !R.root || R.version === -1) return;
+      follow();
+      if (running) { again = true; return; }
+      const mine = R.root, key = baseKey(), picked = pickedBase();
+      const started = Date.now();
+      running = true;
+      const end = () => {
+        running = false;
+        took = Date.now() - started;
+        if (mine !== R.root || key !== baseKey() || picked !== pickedBase()) load();
+        else if (again) loadSoon();
+        again = false;
+        draw();
+        tools.onChange();
+      };
+      Git.backend.call('changes.sinceBranch', picked ? { repo: mine, base: picked } : { repo: mine }).then((res) => {
+        if (mine !== R.root) return;
+        data = res; failed = null;
+        sorted = res.files.slice().sort((a, b) => Git.changesModel.byName(Git.fileName(a.path), Git.fileName(b.path)) || Git.changesModel.byName(a.path, b.path));
+      }, (err) => {
+        if (mine !== R.root) return;
+        // the picked branch is gone (merged and deleted): back to the default one
+        if (picked && err && err.code === 'not_found' && !Git.refId(picked) && key === baseKey()) { keepBase(null); return; }
+        failed = err; sorted = [];
+        if (picked) data = Object.assign({ base: picked }, EMPTY);
+      }).then(end, end);
+    }
+    /** After a change on disk; a branch that takes long to compare is read again less often. */
+    const loadSoon = () => { if (on && !timer) timer = setTimeout(load, Math.max(300, Math.min(30000, took * 4))); };
+
+    // ---------------------------------------------------------------- the rows
+    const dirty = (f) => !!(C.local(f.path) || (f.oldPath && C.local(f.oldPath)));
+    function fileNode(f) {
+      return { id: 'b:' + f.path, kind: 'file', label: Git.fileName(f.path), get icon() { return Git.fileIcon(f.path); }, color: Git.statusColor(f.status),
+        tooltip: f.oldPath ? f.oldPath + ' → ' + f.path : f.path, dim: grouped() ? null : Git.dirName(f.path) || R.name,
+        right: h('span.gc-branch-right', dirty(f) ? h('span.gc-branch-dot', { title: t('Not committed yet') }) : null, h('span.gc-branch-lines', counts(f.added, f.deleted))),
+        data: { files: [f] } };
+    }
+    function nodes() {
+      if (!grouped()) return sorted.map(fileNode);
+      const conv = (x) => (x.kind === 'file' ? fileNode(x.file) : { id: 'bd:' + x.path, kind: 'dir', label: x.name, icon: 'nodes/folder',
+        dim: countText(x.files.length), children: x.children.map(conv), data: { files: x.files } });
+      return Git.changesModel.dirTree(sorted).map(conv);
+    }
+    const filesOf = (list) => { const out = new Set(); (list || []).forEach((n) => n.data.files.forEach((f) => out.add(f))); return Array.from(out); };
+    /** The files in the order the list shows them (Compare Next File walks them so). */
+    function order() {
+      const out = [], walk = (list) => list.forEach((n) => (n.children ? walk(n.children) : out.push(n.data.files[0])));
+      walk(nodes());
+      return out;
+    }
+
+    // ---------------------------------------------------------------- what a row does
+    function sides(f) {
+      const old = f.oldPath || f.path;
+      return { path: f.path, title: Git.fileName(f.path),
+        left: { title: label() + ' (' + Git.short(data.from) + ')', path: old, at: f.status === 'A' ? null : { path: old, rev: data.from }, locked: true },
+        right: { title: t('Local'), path: f.path, at: f.status === 'D' ? null : { path: f.path, worktree: true } } };
+    }
+    function openDiff(f, o) {
+      if (!f || !data || !data.from) return;
+      const all = order(), from = Math.max(0, all.indexOf(f) - WALK_MAX / 2);
+      Git.open('texts', Object.assign({ id: 'diff:branch-changes', what: 'Show Diff', preview: !!(o && o.preview), items: all.slice(from, from + WALK_MAX).map(sides) }, sides(f)));
+    }
+    const jumpable = (files) => files.filter((f) => f.status !== 'D');
+    const jump = (files) => jumpable(files).slice(0, 10).forEach((f) => A.jumpToSource(f.path));
+    const dblSource = () => prefs().get('commit.dblclick', 'diff') === 'source';
+    function onContext(node, ev, selected) {
+      const files = filesOf(selected.indexOf(node) >= 0 ? selected : [node]), one = files.length === 1 ? files[0] : null;
+      if (!files.length) return;
+      const local = one && C.local(one.path);
+      Git.menu(ev, [{ label: t('Show Diff'), shortcut: '⌘D', action: () => openDiff(files[0]) },
+        { label: t('Jump to Source'), shortcut: '⌘↓', disabled: !jumpable(files).length, action: () => jump(files) },
+        { label: t('Copy Path/Reference…'), action: () => Git.changesMenus.copyPath(ev, files.map((f) => f.path)) }, '-',
+        { label: t('Show History'), disabled: !one || !!(local && (local.status === '?' || local.status === 'A')), action: () => A.showHistory(one.path) }]);
+    }
+    function onKey(e, selected) {
+      const files = filesOf(selected), cmd = e.metaKey || e.ctrlKey;
+      if (cmd && !e.altKey && e.code === 'KeyD') { e.preventDefault(); openDiff(files[0]); }
+      else if (e.key === 'F4' || (cmd && e.key === 'ArrowDown')) { e.preventDefault(); jump(files); }
+    }
+
+    // ---------------------------------------------------------------- the branch compared with
+    /** A searchable list: a team's repository has more branches than a menu can show. */
+    function pickBase(anchor) {
+      const rows = [['remote', 'Remote Branches', Git.remoteBranches()], ['local', 'Local Branches', Git.localBranches().filter((n) => n !== R.head.branch)]];
+      let text = '', pop = null;
+      const now = data && data.base;
+      const leaf = (kind) => (n) => { const ref = A.wire(A.ref(kind, n)); return { id: ref, kind: 'branch', label: n, icon: 'branch', bold: ref === now, tooltip: n, data: { ref } }; };
+      const found = () => rows.map(([kind, title, names]) => ({ id: kind, kind: 'group', label: t(title), selectable: false,
+        children: names.filter((n) => n.toLowerCase().includes(text)).map(leaf(kind)) })).filter((g) => g.children.length);
+      const choose = (n) => { if (!n || !n.data) return; pop.close(); keepBase(n.data.ref); load(); };
+      const listEl = h('div.gc-base-list', { 'aria-label': t('Compare with another branch') });
+      const list = Git.tree({ el: listEl, nodes: found, emptyText: t('Nothing found'), onActivate: choose, onPick: (n, e) => { if (e.type === 'click') choose(n); } });
+      const first = () => list.rows().find((n) => n.data);
+      const field = Git.field({ icon: 'general/search', placeholder: t('Compare with another branch'), onInput: (v) => { text = v.trim().toLowerCase(); list.render(); }, onEnter: () => choose(first()) });
+      field.input.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' && first()) { e.preventDefault(); listEl.focus(); list.select(first().id); } });
+      pop = Git.popup({ anchor, className: 'gc-base-pop', width: Math.min(320, window.innerWidth - 16), content: h('div.gc-base', field, listEl) });
+      list.render();
+      field.input.focus();
+    }
+
+    // ---------------------------------------------------------------- drawing
+    const head = h('div.gc-branch-head');
+    const note = h('div.gc-branch-note', { hidden: true });
+    const treeEl = h('div.gc-tree.gc-branch-tree', { 'aria-label': t('Branch Changes') });
+    const foot = h('div.gc-branch-foot');
+    const box = h('div.gc-branch', { hidden: true }, head, note, treeEl, foot);
+    const tree = Git.tree({ el: treeEl, nodes, multi: true,
+      onActivate(node, ev) {
+        if (node.children) { tree.toggle(node.id); return; }
+        if (ev && ev.type === 'dblclick' && dblSource()) jump(node.data.files); else openDiff(node.data.files[0]);
+      },
+      onPick(node) { if (node.kind === 'file' && Git.centre) Git.centre.preview(() => openDiff(node.data.files[0], { preview: true })); },
+      onContext, onKey });
+    const baseLink = (text) => h('button.g-link.gc-branch-base', { type: 'button', title: t('Compare with another branch') + ': ' + text, onclick: (e) => pickBase(e.currentTarget) },
+      h('span', text), Git.icon('chevronDownSmall', 12));
+    function message() {
+      if (failed) return failed.data && failed.data.reason === 'unrelated' ? t('This branch and {0} have no common commit.', label()) : Git.content.failed(failed);
+      if (!data) return R.head.unborn ? t('No changes') : Git.content.loading();
+      if (!data.base) return t('No branch to compare with was found.');
+      return sorted.length ? null : t('No changes since {0}', label());
+    }
+    function draw() {
+      if (!on) return;
+      follow();
+      Git.clear(head);
+      if (data) {
+        if (data.total) head.appendChild(h('b', { title: data.total > sorted.length ? t('The list was cut at {0} files', sorted.length) : null }, countText(data.total)));
+        if (data.added || data.deleted) head.appendChild(h('span', counts(data.added, data.deleted)));
+        head.appendChild(h('span.g-spacer'));
+        if (data.base) { head.appendChild(h('span.g-dim', t('since'))); head.appendChild(baseLink(label())); }
+        else if (Git.remoteBranches().length || Git.localBranches().length > 1) head.appendChild(baseLink(t('Pick a branch…')));
+      }
+      const msg = message();
+      Git.clear(note);
+      if (msg) note.appendChild(h('div', msg));
+      note.hidden = !msg;
+      treeEl.hidden = !!msg;
+      treeEl.classList.toggle('flat', !grouped());
+      tree.render();
+      const open = sorted.filter(dirty).length;
+      Git.clear(foot);
+      if (open) [h('span.gc-branch-dot'), h('span', open === 1 ? t('1 file has changes not committed yet') : t('{0} files have changes not committed yet', open))].forEach((x) => foot.appendChild(x));
+      foot.hidden = !open;
+    }
+    function show() {
+      el.classList.toggle('gc-on-branch', on);
+      box.hidden = !on;
+      if (on) { load(); draw(); }
+      tools.onChange();
+    }
+
+    return {
+      el: box, tree, on: () => on, show, refresh: draw, reload: load, reloadSoon: loadSoon,
+      set(v) { if (on !== !!v) { on = !!v; show(); } },
+      canDiff: () => sorted.length > 0,
+      diff() { openDiff(filesOf(tree.selected())[0] || order()[0]); },
+      has: (path) => sorted.some((f) => f.path === path),
+      nodes,
+      stop: () => clearTimeout(timer),
+    };
+  };
+})();
+;
 /* ==== git/commit.js ==== */
 /* The Commit view (IntelliJ's Commit tool window): toolbar, the changes tree, then the Amend row, the message
    and the two buttons. The lower half's logic (message, Amend, history, commit checks) is in commit-message.js; the
@@ -15163,6 +15392,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     Git.actions.rollback(sel.changed.length ? sel.changed : Git.localChanges().map((f) => f.path));
   }
   function diffSelection() {
+    if (C.ui && C.ui.branch.on()) { C.ui.branch.diff(); return; }
     const sel = C.ui ? pick(C.ui.tree.selected()) : { files: [] };
     const f = sel.files[0] || sets().changes[0] || sets().unversioned[0];
     openDiff(f);
@@ -15236,6 +15466,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     C.follow();
     loadIgnored();
     loadLinesSoon();
+    if (C.ui) C.ui.branch.reload();
     C.refresh();
   }
   /** The path of the active editor tab (a local diff or the file view), for Select Opened File. */
@@ -15256,9 +15487,10 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       if (n.children && find(n.children)) { trail.unshift(n.id); return true; }
       return false;
     });
-    if (!find(nodes())) return false;
-    trail.slice(0, -1).forEach((id) => C.ui.tree.toggle(id, true));
-    C.ui.tree.select(trail[trail.length - 1]);
+    const tree = shownTree();
+    if (!find(C.ui.branch.on() ? C.ui.branch.nodes() : nodes())) return false;
+    trail.slice(0, -1).forEach((id) => tree.toggle(id, true));
+    tree.select(trail[trail.length - 1]);
     return true;
   }
 
@@ -15290,8 +15522,11 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     ui.push.textContent = t(st.amend ? 'Amend Commit and Push…' : 'Commit and Push…');
     ui.push.title = ui.push.textContent;
     ui.history.disabled = !C.messages().length;
-    ui.rollback.disabled = !Git.localChanges().length;
-    ui.showDiff.disabled = !R.local.length && !Git.conflicts().length;
+    const branch = ui.branch.on();
+    ui.branchBtn.classList.toggle('on', branch);
+    ui.branchBtn.setAttribute('aria-pressed', String(branch));
+    ui.rollback.disabled = branch || !Git.localChanges().length;
+    ui.showDiff.disabled = branch ? !ui.branch.canDiff() : !R.local.length && !Git.conflicts().length;
     if (st.error) st.error = C.problem();             // the reason follows what the user fixes
     ui.error.hidden = !st.error;
     ui.error.lastChild.textContent = st.error ? t(st.error) : '';
@@ -15303,8 +15538,13 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
   C.refresh = function () {
     if (!C.ui) return;
     C.ui.tree.render();
+    C.ui.branch.refresh();
     C.updateBottom();
   };
+  /** The message field, with the commit list back in view when Branch Changes covers it. */
+  C.focusMessage = function () { C.ui.branch.set(false); C.ui.msg.focus(); };
+  /** The tree in view: the commit list, or Branch Changes. */
+  const shownTree = () => (C.ui.branch.on() ? C.ui.branch.tree : C.ui.tree);
 
   function build(el) {
     const st = S();
@@ -15319,10 +15559,13 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     const rollback = tool('vcs/revert', t('Rollback…') + '  ⌥⌘Z', 'gc-rollback', rollbackSelection);
     const showDiff = tool('vcs/diff', t('Show Diff') + '  ⌘D', 'gc-diff', diffSelection);
     const locateBtn = tool('general/locate', t('Select Opened File in Changes View'), 'gc-locate', locate);
+    const branch = C.branch(el, { onChange: () => C.updateBottom() });
+    const branchBtn = tool('branch', t('Show Branch Changes'), 'gc-branch', () => branch.set(!branch.on()));
     const bar = h('div.g-toolbar.gc-toolbar', { role: 'toolbar', 'aria-label': t('Commit') },
       tool('general/refresh', t('Refresh'), 'gc-refresh', refreshNow), rollback, showDiff, view, h('span.g-toolbar-sep'), locateBtn,
-      tool('general/expandAll', t('Expand All'), 'gc-expand', () => C.ui.tree.expandAll()),
-      tool('general/collapseAll', t('Collapse All'), 'gc-collapse', () => C.ui.tree.collapseAll()));
+      tool('general/expandAll', t('Expand All'), 'gc-expand', () => shownTree().expandAll()),
+      tool('general/collapseAll', t('Collapse All'), 'gc-collapse', () => shownTree().collapseAll()),
+      h('span.g-toolbar-sep'), branchBtn);
 
     const treeEl = h('div.gc-tree', { 'aria-label': t('Changes') });
     const amend = Git.checkbox({ id: 'gc-amend', label: t('Amend'), checked: st.amend, onChange: (v) => C.setAmend(v) });
@@ -15351,7 +15594,8 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     el.appendChild(treeEl);
     el.appendChild(Git.splitter({ target: bottom, edge: 'top', min: 150, max: () => Math.max(170, (el.clientHeight || 900) - 130), key: 'commit-bottom' }));
     el.appendChild(bottom);
-    C.ui = { el, msg: field.input, amend, amendLink, history, legend, error, check, commit, push, rollback, showDiff, locate: locateBtn };
+    el.appendChild(branch.el);
+    C.ui = { el, branch, branchBtn, msg: field.input, amend, amendLink, history, legend, error, check, commit, push, rollback, showDiff, locate: locateBtn };
     C.ui.tree = Git.tree({ el: treeEl, nodes, multi: true, dragSelect: !!C.dragDrop, onActivate, onPick, onContext, onCheck, onKey });
     if (C.dragDrop) C.dragDrop(treeEl, C.ui.tree);      // files dragged between Changes and Unversioned Files (commit-drag.js)
   }
@@ -15383,25 +15627,26 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       C.follow();
       loadIgnored();
       loadLines();
+      C.ui.branch.show();
       C.refresh();
-      const edge = watchColumn(el);
+      const edge = watchColumn(el), branch = C.ui.branch;
       let soon = 0;
       unsubs = [
         Git.on('change', (ev) => {
           if (ev && ev.reason === 'log' && !S().amend) { C.updateBottom(); return; }
           C.follow(); C.refresh();
           if (ign.on && ev && (ev.reason !== 'log')) { clearTimeout(soon); soon = setTimeout(loadIgnored, 300); }
-          if (ev && ev.reason !== 'log') loadLinesSoon();
+          if (ev && ev.reason !== 'log') { loadLinesSoon(); C.ui.branch.reloadSoon(); }
         }),
         // a changed file's content moved (the snapshot stays the same while a modified file is edited again)
-        Git.on('files', (ev) => { if (!ev || !ev.paths || ev.paths.some((p) => local(p))) loadLinesSoon(); }),
-        Git.on('commit-message', (text) => { S().amend = false; S().amendInfo = null; S().error = null; C.setMessage(text, true); C.refresh(); if (C.ui) C.ui.msg.focus(); }),
+        Git.on('files', (ev) => { if (!ev || !ev.paths || ev.paths.some((p) => local(p))) loadLinesSoon(); C.ui.branch.reloadSoon(); }),
+        Git.on('commit-message', (text) => { S().amend = false; S().amendInfo = null; S().error = null; C.setMessage(text, true); C.refresh(); if (C.ui) C.focusMessage(); }),
         Git.on('right', () => setTimeout(edge, 0)),
         Git.on('included', (ev) => { if (!(ev && ev.from === 'commit')) C.refresh(); }),
         Git.on('ignored', () => loadIgnored()),
       ];
       window.addEventListener('resize', edge);
-      unsubs.push(() => window.removeEventListener('resize', edge));
+      unsubs.push(() => window.removeEventListener('resize', edge), branch.stop);
     },
     /** Test and host access: the paths ticked for the commit. */
     included: () => Array.from(S().included),

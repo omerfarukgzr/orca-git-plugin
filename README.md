@@ -20,6 +20,8 @@ Needs Orca 1.4.248 or newer and `git` on the `PATH`. Developed and tested on mac
 
 ## What you get
 
+- **Branch Changes** (the Commit panel's branch button): every file changed since the branch left `origin/main` or the
+  branch you pick, committed or not, however many commits it has.
 - **Commit** panel (right sidebar): the local changes tree with unversioned files, diff preview, commit, amend, commit
   and push, rollback. Drag a file between Unversioned Files and Changes to add it or take it out again.
 - **Git** panel (right sidebar): the Log with its commit graph, filters, commit details and changed files, and the
