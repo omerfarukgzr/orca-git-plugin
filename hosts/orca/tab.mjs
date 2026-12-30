@@ -16,7 +16,7 @@
 // of the repository (ui/git/worktrees.js) still gets the tab: `opener.worktree` names that worktree, `root` stays the
 // workspace folder, and the tab's frame shows the worktree before it runs the opener (hosts/orca/editor.js).
 //   tab.open    { workspaceId, root, opener: { name, args, worktree? } } -> { taken: true } | { taken: false, reason }
-//   tab.current { root } -> { opener | null }
+//   tab.current { root } -> { opener | null, root }   (`root` in the answer: its real path)
 // Centre presence (ui/git/centre.js): Orca says nothing when the tab is closed or hidden, so the tab's frame reports
 // itself while it renders, and a report older than PRESENCE_TTL counts as gone.
 //   centre.beat  { root, diff, visible } -> { ok }        the frame: shows a diff / is laid out (every second, and on change)
@@ -168,7 +168,7 @@ export function createTabs({ host, home, bridge, log = () => {}, now = Date.now 
   function current(input) {
     const root = real(input && input.root);
     if (!root) return { opener: null };
-    if (mem.has(root)) return { opener: mem.get(root) };
+    if (mem.has(root)) return { opener: mem.get(root), root };
     const hit = stored().find((e) => e[0] === root);
     let opener = hit ? cleanOpener(hit[1]) : null;
     if (opener && hit[1] && hit[1].worktree != null) {
@@ -176,7 +176,7 @@ export function createTabs({ host, home, bridge, log = () => {}, now = Date.now 
       if (wt) opener.worktree = wt; else opener = null;                 // that worktree is gone: nothing to show
     }
     if (opener) mem.set(root, opener);
-    return { opener };
+    return { opener, root };
   }
   async function open(input) {
     const no = (reason) => ({ taken: false, reason });

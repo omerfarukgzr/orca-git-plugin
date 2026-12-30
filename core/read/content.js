@@ -14,6 +14,7 @@ import { parseBlame } from '../parse.js';
 import { commitId } from './commit.js';
 
 export const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
+const FULL_ID = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const HARD_MAX_BYTES = 64 * 1024 * 1024;
 
 const SOURCE = {
@@ -61,8 +62,11 @@ export async function readSource(ctx, spec, maxBytes) {
   const path = spec.path;
   const base = { path, source, exists: true, kind: 'file', id: null, mode: null, size: 0, binary: false, tooLarge: false, text: null, encoding: null, bom: false, eol: null, finalNewline: null };
   if (source.rev !== undefined) {
+    const list = (id) => ctx.git(['ls-tree', '-z', '-l', '--full-tree', id, '--', path]);
+    const early = FULL_ID.test(source.rev) ? list(source.rev) : null;   // a full id: listed while it is verified
+    if (early) early.catch(() => {});
     const id = await commitId(ctx, source.rev, 'rev');
-    const out = await ctx.git(['ls-tree', '-z', '-l', '--full-tree', id, '--', path]);
+    const out = await (early || list(id));
     const rec = out.stdout.split('\0').find((r) => r && r.slice(r.indexOf('\t') + 1) === path);
     if (!rec) return missing(path, source);
     const [mode, type, oid, sizeStr] = rec.slice(0, rec.indexOf('\t')).split(/\s+/);

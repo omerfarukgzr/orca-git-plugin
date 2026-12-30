@@ -20,6 +20,7 @@
   Git.views = Git.views || {};
   /** The folder the worker files this tab's opener under: the workspace's own, also while a worktree is shown. */
   const home = () => (Git.worktrees && Git.worktrees.home()) || Git.repo.root;
+  let turn = 0;                // the newest opener wins
   const refused = new Set();   // worktrees that could not be shown: tried once, until a panel forwards again
   /** Shows `op` ({ name, args, worktree? }): everything shown before goes, the opener runs here. */
   function show(op) {
@@ -34,7 +35,11 @@
       return;
     }
     if (Git.pages) Git.pages.closeAll();
-    try { Git.openers.run(op.name, op.args || {}); } catch (e) { console.error(e); }
+    const run = () => { try { Git.openers.run(op.name, op.args || {}); } catch (e) { console.error(e); } };
+    // a diff needs no commit list; the other pages (a history, a comparison…) wait for its first page
+    if (op.name === 'diff' || op.name === 'texts') { turn++; run(); return; }
+    const mine = ++turn, root = Git.repo.root;
+    Git.store.logged().then(() => { if (mine === turn && Git.repo.root === root) run(); });
   }
   Git.views.tab = {
     mount(el) {

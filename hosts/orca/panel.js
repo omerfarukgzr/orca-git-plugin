@@ -305,7 +305,17 @@
       Git.host.centreReport = (s) => Git.orca.request('centre.beat', s, { retries: 0, timeoutMs: 3000 });
     }
     // the view of the center tab's frame (hosts/orca/editor.js)
-    if (view === 'tab') await load(here + 'editor.js');
+    if (view === 'tab') {
+      await load(here + 'editor.js');
+      // an opener about another worktree: open that folder at once, not the workspace's own first
+      if (ws.status === 'local') {
+        const now = await Git.orca.request('tab.current', { root: ws.path }, { retries: 2, timeoutMs: 4000 }).catch(() => null);
+        if (now && now.opener && Git.worktrees) {
+          Git.workbench.view = view;             // the pick is kept per view (its boot sets the same one)
+          Git.worktrees.begin(ws.path, now.root, now.opener.worktree || null);
+        }
+      }
+    }
     await load('git/boot.js');
     if (ws.status === 'local') tell(ws);
     // what the update channel says (asked above): the mark on the Options button, and below the minimum the dialog,

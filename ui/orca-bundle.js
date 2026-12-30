@@ -3103,7 +3103,10 @@ return He}()
   }
 
   // ---------------------------------------------------------------- open / close / resync
-  S.open = async function (path) {
+  /** `o.waitLog: false`: 'ready' without the first Log page (a diff needs only the snapshot); S.logged() tells when it is there. */
+  let logged = Promise.resolve();
+  S.logged = () => logged;
+  S.open = async function (path, o) {
     S.close();
     const g = gen;
     setStatus('loading');
@@ -3119,14 +3122,16 @@ return He}()
       applyState(st);
       Git.emit('change', { reason: 'open', what: ['state', 'refs', 'worktree', 'op'] });
       await sub;
-      const err = await first;
-      if (g !== gen) return null;
-      if (err) {
+      const log = first.then((err) => {
+        if (g !== gen || !err) return;
         // a repository without commits has nothing to list; anything else is an error of the Log
         if (R.headId || Object.keys(R.branches).length || Object.keys(R.tags).length) throw err;
         R.log.complete = true;
         Git.emit('log', { loaded: 0, complete: true });
-      }
+      });
+      if (o && o.waitLog === false) logged = log.catch((e) => { if (g === gen) Git.emit('store', { status: S.status, error: e }); });
+      else await log;
+      if (g !== gen) return null;
       setStatus('ready');
       return R.root;
     } catch (e) {
@@ -4090,6 +4095,7 @@ return He}()
         onPick(node, ev) (the reader picked one row: a plain single click that leaves it the only selected row, or the
         selection moved by the arrow keys; not a ⌘/Shift click, a checkbox, a context menu, a drag or a selection made by code) }.
       node: { id, label, icon (name or element), color, bold, italic, strike, dim (grey text after the label), right (element or text at the row's end),
+        (icon and right may be getters: they are read for the rows in view only),
         children, open (initial; default true), checked (true|false|'mixed'; presence shows a checkbox), tooltip, data, selectable (default true), kind }
       Virtual: only the rows in view are in the DOM (needs vlist.js loaded); `el` should be the scroll container with a
       height of its own (a tree whose element grows with its content still works, it just draws every row). */
@@ -4143,34 +4149,43 @@ return He}()
       if (n.dim) row.appendChild(h('span.g-row-dim', n.dim));
       if (n.right) row.appendChild(h('span.g-row-right', n.right));
       rowIndex.set(row, r);
+      drawn.set(row, signature(r));
       return row;
     }
     if (!Git.vlist) throw new Error('Git.tree needs ui/git/vlist.js (add <script src="vlist.js"> to the page)');
     const rowHeight = () => o.rowHeight || parseFloat(getComputedStyle(el).getPropertyValue('--g-row')) || 24;
     const list = Git.vlist({ el, rowHeight, count: () => rows.length, render: drawRow, overscan: 10 });
 
-    /** What drawRow would draw for the rows, as a string: a render that would draw the same keeps the rows in the DOM
-        (a busy repository re-renders its trees on every status or refs event; replacing the rows under the wheel makes
-        scrolling stick). Elements (icons, a branch's sync counters) count by their markup. */
+    /** What drawRow draws for a row, as a string (its selection aside: mark()). A render that would draw the same keeps
+        the rows in the DOM (a busy repository re-renders its trees on every status or refs event; replacing the rows
+        under the wheel makes scrolling stick). Elements (icons, a branch's sync counters) count by their markup. Only
+        the rows in the DOM are compared: the others are drawn from the new nodes when they scroll in. */
     const part = (x) => (x == null ? '' : x.nodeType ? x.outerHTML : String(x));
-    function signature() {
-      return rows.map((r) => { const n = r.node; return [n.id, r.depth, n.children && n.children.length ? (isOpen(n) ? 'o' : 'c') : '', String(n.checked),
-        hostFolder(n, !!(n.children && n.children.length)) || part(n.icon), part(n.label), n.bold ? 1 : 0, n.italic ? 1 : 0, n.strike ? 1 : 0, n.color || '', part(n.dim), part(n.right), n.tooltip || '', n.kind || '',
-        selSet.has(n.id) ? 1 : 0].join('\u0001'); }).join('\u0002') + '\u0003' + (empty ? empty.textContent : '');
+    function signature(r) {
+      const n = r.node;
+      return [n.id, r.depth, n.children && n.children.length ? (isOpen(n) ? 'o' : 'c') : '', String(n.checked),
+        hostFolder(n, !!(n.children && n.children.length)) || part(n.icon), part(n.label), n.bold ? 1 : 0, n.italic ? 1 : 0, n.strike ? 1 : 0, n.color || '', part(n.dim), part(n.right), n.tooltip || '', n.kind || ''].join('\u0001');
     }
-    let drawn = null;
+    const drawn = new WeakMap();                    // row element -> its signature
+    let count = -1;                                 // rows of the last drawing
+    function unchanged() {
+      if (rows.length !== count) return false;
+      let same = true;
+      list.each((row, i) => { same = same && drawn.get(row) === signature(rows[i]); });
+      return same;
+    }
     tree.render = function () {
       flatten();
       setSelected(selected.filter((id) => index.has(id)));
       const none = !rows.length && !!o.emptyText;
       if (none && !empty) empty = el.insertBefore(h('div.g-tree-empty'), list.inner);
       if (empty) { if (none) empty.textContent = o.emptyText; else { empty.remove(); empty = null; } }
-      const sig = signature();
-      if (sig === drawn) {
-        list.each((row, i) => { if (rows[i]) rowIndex.set(row, rows[i]); });   // the kept rows answer for the new nodes
+      if (unchanged()) {
+        list.each((row, i) => rowIndex.set(row, rows[i]));   // the kept rows answer for the new nodes
+        mark();
         return tree;
       }
-      drawn = sig;
+      count = rows.length;
       list.refresh();
       return tree;
     };
@@ -6304,6 +6319,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
   // ---------------------------------------------------------------- the built-in openers
   O.define('diff', (a) => (Git.diffTab ? Git.diffTab.open(a) : null));
   O.define('file', (a) => (Git.fileView ? Git.fileView.open(a.path, { rev: a.rev || null, line: a.line != null ? a.line : null }) : null));
+  const newest = new Map();   // tab id -> its last `texts` call: the answer of an earlier one must not replace it
   /** A diff of two texts loaded from their descriptors (a revision's file or the work tree file). */
   function sinceItem(since, f) {
     const old = f.old || f.path;
@@ -6319,7 +6335,10 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       return;
     }
     const at = (s) => (s && s.at ? s.at : null);
+    const id = a.id || 'diff:texts';
+    newest.set(id, a);
     Git.content.pair(at(a.left), at(a.right)).then((p) => {
+      if (newest.get(id) !== a) return;
       const side = (s, c) => {
         if (!s) return null;
         const ok = c && c.exists && !(s.nullIfMissing && (c.binary || c.tooLarge));
@@ -6327,7 +6346,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
         return { title: s.title || '', text: ok ? c.text : null, locked: !!s.locked, path: s.path || (s.at && s.at.path) || null };
       };
       const items = Array.isArray(a.items) && a.items.length ? a.items : null;
-      Git.diffTab.open({ kind: 'texts', id: a.id || 'diff:texts', title: a.title, path: a.path, left: side(a.left, p.left), right: side(a.right, p.right), preview: !!a.preview,
+      Git.diffTab.open({ kind: 'texts', id, title: a.title, path: a.path, left: side(a.left, p.left), right: side(a.right, p.right), preview: !!a.preview,
         files: items ? items.map((x) => x.path) : undefined,
         openFile: items ? (path) => { const it = items.find((x) => x.path === path); if (it) texts(Object.assign({}, a, { path: it.path, title: it.title, left: it.left, right: it.right })); } : undefined });
     }, (err) => { if (Git.actions && Git.actions.errorNotice) Git.actions.errorNotice(err, t(a.what || 'Show Diff')); });
@@ -6341,7 +6360,8 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
    file only selects it and a double click (Enter, ⌘D) opens the diff; while one shows, selecting another file (a click,
    the arrow keys) switches that diff to it.
      Git.centre.shown() -> Promise<boolean>   this page's active editor tab is a diff, else what the centre page reported
-     Git.centre.preview(open)                 runs open() when a diff shows in the centre (the latest call wins)
+     Git.centre.preview(open)                 runs open() when a diff shows in the centre (the latest call wins; calls
+                                              that follow each other within SETTLE ms wait for the last one)
      Git.centre.state() -> { diff, visible }  what this page would report as a centre page
    The centre page is the single view `tab` (a host's own centre tab, ui/git/pages.js). It reports { diff, visible, root }
    every BEAT ms from an animation frame (a page the host hides or throws away stops rendering, so its reports stop)
@@ -6425,9 +6445,17 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     }
     return Promise.resolve(stored(root));
   }
-  let ticket = 0;
-  function preview(open) {
-    const mine = ++ticket;
+  // An arrow key held down: opening every row passed spent the request budget the host gives the centre page, whose
+  // next diffs then waited for up to 10 s.
+  const SETTLE = 250;
+  let ticket = 0, lastPick = 0;
+  async function preview(open) {
+    const mine = ++ticket, now = Date.now(), burst = now - lastPick < SETTLE;
+    lastPick = now;
+    if (burst) {
+      await new Promise((r) => setTimeout(r, SETTLE));
+      if (mine !== ticket) return false;
+    }
     return shown().then((ok) => { if (ok && mine === ticket) open(); return ok && mine === ticket; });
   }
 
@@ -9342,7 +9370,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     W.loading(String(target).split('/').filter(Boolean).pop() || target);
     try {
       let rootPath;
-      try { rootPath = await Git.store.open(target); } catch (e) {
+      try { rootPath = await Git.store.open(target, { waitLog: W.view !== 'tab' }); } catch (e) {
         // a kept pick whose worktree went away: forget it and open the home itself
         const lost = e && (e.code === 'unreachable' || e.code === 'transport');
         if (WT && target !== path && !(o && o.pick) && !lost) { WT.forget(); return W.open(path); }
@@ -9618,7 +9646,8 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
    when its sidebar tab shows) shows it again; opening another home forgets it.
      Git.worktrees.chip() → element · .strip() → element | null · .show(path) · .back() · .away() · .home() · .list()
      · .load(force, { counts }) → Promise<list>   (counts: the list's menu only)
-     Git.worktrees.beforeOpen(path, o) → the folder to open · .afterOpen(root) → the home root · .forget()   (workbench.js) */
+     Git.worktrees.beforeOpen(path, o) → the folder to open · .afterOpen(root) → the home root · .forget()   (workbench.js)
+     Git.worktrees.begin(path, root, shown)   (a host that knows which worktree its page is for) */
 (function () {
   'use strict';
   const Git = window.Git;
@@ -9694,6 +9723,8 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     data.at = 0;
     return home.root;
   };
+  /** Before the first open of `path` (its root: `root`): the worktree to show there at once, or null for the home itself. */
+  WT.begin = (path, root, shown) => writePick(shown ? { homePath: path, home: root, shown } : null);
   /** A kept pick that cannot be opened any more (the worktree went away). */
   WT.forget = () => { writePick(null); pending = null; };
   WT.show = (path) => (Git.workbench && path ? Git.workbench.open(path, { pick: true }) : null);
@@ -15099,14 +15130,16 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     function fileNode(f) {
       return { id: 'b:' + f.path, kind: 'file', label: Git.fileName(f.path), get icon() { return Git.fileIcon(f.path); }, color: Git.statusColor(f.status),
         tooltip: f.oldPath ? f.oldPath + ' → ' + f.path : f.path, dim: grouped() ? null : Git.dirName(f.path) || R.name,
-        right: h('span.gc-branch-right', dirty(f) ? h('span.gc-branch-dot', { title: t('Not committed yet') }) : null, h('span.gc-branch-lines', counts(f.added, f.deleted))),
+        get right() { return h('span.gc-branch-right', dirty(f) ? h('span.gc-branch-dot', { title: t('Not committed yet') }) : null, h('span.gc-branch-lines', counts(f.added, f.deleted))); },
         data: { files: [f] } };
     }
+    let dirs = { of: null, tree: null };              // the folders of `sorted`, built once per read
     function nodes() {
       if (!grouped()) return sorted.map(fileNode);
+      if (dirs.of !== sorted) dirs = { of: sorted, tree: Git.changesModel.dirTree(sorted) };
       const conv = (x) => (x.kind === 'file' ? fileNode(x.file) : { id: 'bd:' + x.path, kind: 'dir', label: x.name, icon: 'nodes/folder',
         dim: countText(x.files.length), children: x.children.map(conv), data: { files: x.files } });
-      return Git.changesModel.dirTree(sorted).map(conv);
+      return dirs.tree.map(conv);
     }
     const filesOf = (list) => { const out = new Set(); (list || []).forEach((n) => n.data.files.forEach((f) => out.add(f))); return Array.from(out); };
     /** The files in the order the list shows them (Compare Next File walks them so). */
@@ -16619,6 +16652,15 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       if (info.path) el.appendChild(h('span.gd-path', info.path));
       return el;
     }
+    /** The commit list came after the diff was drawn (Git.store.open `waitLog`): the heads link to their commits now. */
+    function linkHeads() {
+      if (!c.root || !src || !m || m.note) return;
+      const infos = mode === 'solo' ? [src.right || src.left] : [src.left, src.right];
+      c.root.querySelectorAll('.gd-heads > .gd-head').forEach((el, i) => {
+        const info = infos[i];
+        if (info && info.rev && Git.commit(info.rev) && !el.querySelector('.gd-rev')) el.replaceWith(head(info, el.classList.contains('second')));
+      });
+    }
     function paneEl(cls, heads, html, key, gutterFirst) {
       const gutter = h('div.gd-gutter', { html: html.gutter }), code = h('div.gd-code', { html: html.code });
       const scroll = h('div.gd-scroll', h('div.gd-content', gutterFirst ? [gutter, code] : [code, gutter]));
@@ -16968,7 +17010,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
       Git.clear(el);
       el.appendChild(c.root);
       const live = (ev) => { if (c.spec && (c.spec.kind === 'local' || c.spec.kind === 'file')) c.update(ev); };
-      subs = [Git.on('change', (ev) => { if (ev && ev.reason === 'log') return; live(null); }), Git.on('files', live),
+      subs = [Git.on('change', (ev) => { if (ev && ev.reason === 'log') linkHeads(); else live(null); }), Git.on('files', live),
         Git.on('diff-settings', (name) => { draw(name === 'sync' ? 'scroll' : 'cur'); if (name === 'sync' && settings.sync && mode === 'side' && scr.R) follow('R'); }),
         Git.on('skin', () => draw('cur')), Git.on('look', () => draw('cur')), Git.on('lang', () => { if (src) src.title = titleOf(c.spec); draw('scroll'); }),
         Git.on('included', () => { const box = c.root && c.root.querySelector('.gd-include input'); if (box && Git._commit) box.checked = Git._commit.S.included.has(c.spec.path); })];
