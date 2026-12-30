@@ -26,14 +26,14 @@ Needs Orca 1.4.248 or newer and `git` on the `PATH`. Developed and tested on mac
   branches pane. Checkout, new branch, merge, rebase, interactive rebase, cherry-pick, revert, reset, reword, squash,
   fetch, pull, push. The layout follows the panel's width (one column, two, or IntelliJ's three).
 - **Center tabs**: a diff, a file at a revision, File History, a comparison or the repository at a revision opens as a
-  tab in Orca's center area. "+ ▸ Git" opens the whole tool window as a tab.
+  tab in Orca's center area. "+ ▸ Git" opens the whole tool window as a tab. ⌘F / Ctrl+F finds text in a diff.
 - **Conflicts**: the conflicts dialog and a three-pane merge tool. An unfinished merge, rebase or cherry-pick is always
   shown and can always be aborted.
 - **Annotate** (blame) in the file view, and an inline blame at the end of the line you click.
 - **Console**: every `git` command the plugin runs, as it ran.
 - **Worktrees**: when the repository has more than one worktree (say, one per agent session), a chip in the panel's
   header ("PR" and their number) lists them with their branch and how many changes each has. Pick one to see its changes and Log in the same
-  panel, without checking anything out; a strip names it and takes you back. Its diffs open in the center tab too,
+  panel, without checking anything out; the header names it and the same list takes you back. Its diffs open in the center tab too,
   which then says which worktree it shows.
 - **Stash**: IntelliJ's Stash dialog (Git ▸ Stash Changes…) and a Stash tab beside Commit with each stash's files,
   their diffs, Apply, Pop, Unstash… (also as a new branch), Drop and Clear. A dropped or cleared stash is kept for 14
@@ -56,8 +56,8 @@ Needs Orca 1.4.248 or newer and `git` on the `PATH`. Developed and tested on mac
   Orca's file editor (Settings, editor zoom included) and follow it when it changes (Orca 1.4.256 or newer; older
   versions keep the plugin's own font).
 - **Orca's look**: the panels are set in Geist, Orca's default interface font, and file icons are the ones Orca's own
-  file explorer draws. Orca does not tell plugins about a changed interface font or an installed icon theme, so the
-  panels always show Orca's defaults.
+  file explorer draws, in the icon theme picked in Orca's settings (an Orca that does not tell it: the default icons).
+  Orca does not tell plugins about a changed interface font.
 
 ## Safety net
 
