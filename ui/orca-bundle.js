@@ -6207,6 +6207,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
      diff      { kind: 'commit'|'local', path, commit?, parent?, files?, tabId? }   diffview.js (actions-changes.js)
      file      { path, rev?, line? }                                                 the read-only file view
      texts     { id, title, path, what?, left: Side|null, right: Side|null, items?: [{ path, title, left, right }] }
+               or, for files compared with one commit, { id, path, what?, since: { rev, title }, files: [{ path, old?, status }] }
                Side: { title, at: { path, rev } | { path, worktree: true } | null, locked?, path?, nullIfMissing? }
                the two sides are loaded here (Git.content.pair); `items`: Compare Previous / Next File
      history   { path, rev? }            File History / History Up to Here (actions-history.js)
@@ -6258,6 +6259,27 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     }
   }
 
+  /** A host takes only so much in one request (hosts/orca/tab.mjs MAX_ARGS, 48 KiB). Over it the whole opening would be
+   *  refused and the diff would land in the narrow panel, so the list for Compare Next File is cut, evenly around the
+   *  file opened. */
+  const FORWARD_MAX = 40 * 1024;
+  const bytes = (v) => new TextEncoder().encode(JSON.stringify(v)).length;
+  function fit(args) {
+    const key = ['files', 'items'].find((k) => Array.isArray(args[k]));
+    if (!key || bytes(args) <= FORWARD_MAX) return args;
+    const list = args[key], opened = Math.max(0, list.findIndex((x) => (typeof x === 'string' ? x : x.path) === args.path));
+    let room = FORWARD_MAX - bytes(Object.assign({}, args, { [key]: [] })), from = opened, to = opened;
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const i of [to, from - 1]) {
+        const cost = i >= 0 && i < list.length ? bytes(list[i]) + 1 : Infinity;
+        if (cost > room) continue;
+        room -= cost; grew = true;
+        if (i === to) to++; else from--;
+      }
+    }
+    return Object.assign({}, args, { [key]: list.slice(from, to) });
+  }
   const SAME_MS = 800;
   let last = null;
   Git.open = function (name, args) {
@@ -6273,7 +6295,7 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     if (last && last.sig === sig && now - last.at < SAME_MS) return null;
     last = { sig, at: now };
     let answer;
-    try { answer = forward(name, JSON.parse(JSON.stringify(args))); } catch (e) { answer = false; }
+    try { answer = forward(name, JSON.parse(JSON.stringify(fit(args)))); } catch (e) { answer = false; }
     const here = () => O.run(name, args);
     if (answer && typeof answer.then === 'function') { answer.then((ok) => { if (!ok) here(); }, here); return null; }
     return answer ? null : here();
@@ -6283,8 +6305,19 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
   O.define('diff', (a) => (Git.diffTab ? Git.diffTab.open(a) : null));
   O.define('file', (a) => (Git.fileView ? Git.fileView.open(a.path, { rev: a.rev || null, line: a.line != null ? a.line : null }) : null));
   /** A diff of two texts loaded from their descriptors (a revision's file or the work tree file). */
+  function sinceItem(since, f) {
+    const old = f.old || f.path;
+    return { path: f.path, title: Git.fileName(f.path),
+      left: { title: since.title, path: old, at: f.status === 'A' ? null : { path: old, rev: since.rev }, locked: true },
+      right: { title: t('Local'), path: f.path, at: f.status === 'D' ? null : { path: f.path, worktree: true } } };
+  }
   function texts(a) {
     if (!Git.diffTab) return;
+    if (a.since) {
+      const items = a.files.map((f) => sinceItem(a.since, f)), one = items.find((x) => x.path === a.path);
+      if (one) texts(Object.assign({ id: a.id, what: a.what, preview: a.preview, items }, one));
+      return;
+    }
     const at = (s) => (s && s.at ? s.at : null);
     Git.content.pair(at(a.left), at(a.right)).then((p) => {
       const side = (s, c) => {
@@ -15018,7 +15051,6 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
 
   C.branch = function (el, tools) {
     const EMPTY = { from: null, files: [], total: 0, added: 0, deleted: 0 };
-    const WALK_MAX = 400;                               // files handed to the diff tab for Compare Next File, around the opened one
     let data = null, failed = null, root = null, sorted = [], running = false, again = false, timer = 0, took = 0;
     const countText = (n) => (n === 1 ? t('1 file') : t('{0} files', n));
     const grouped = () => C.S.group;
@@ -15085,16 +15117,11 @@ window.Git.ICONS = {"general/add":"<svg width=\"16\" height=\"16\" viewBox=\"0 0
     }
 
     // ---------------------------------------------------------------- what a row does
-    function sides(f) {
-      const old = f.oldPath || f.path;
-      return { path: f.path, title: Git.fileName(f.path),
-        left: { title: label() + ' (' + Git.short(data.from) + ')', path: old, at: f.status === 'A' ? null : { path: old, rev: data.from }, locked: true },
-        right: { title: t('Local'), path: f.path, at: f.status === 'D' ? null : { path: f.path, worktree: true } } };
-    }
     function openDiff(f, o) {
       if (!f || !data || !data.from) return;
-      const all = order(), from = Math.max(0, all.indexOf(f) - WALK_MAX / 2);
-      Git.open('texts', Object.assign({ id: 'diff:branch-changes', what: 'Show Diff', preview: !!(o && o.preview), items: all.slice(from, from + WALK_MAX).map(sides) }, sides(f)));
+      Git.open('texts', { id: 'diff:branch-changes', what: 'Show Diff', preview: !!(o && o.preview), path: f.path, title: Git.fileName(f.path),
+        since: { rev: data.from, title: label() + ' (' + Git.short(data.from) + ')' },
+        files: order().map((x) => ({ path: x.path, old: x.oldPath && x.oldPath !== x.path ? x.oldPath : undefined, status: x.status === 'A' || x.status === 'D' ? x.status : undefined })) });
     }
     const jumpable = (files) => files.filter((f) => f.status !== 'D');
     const jump = (files) => jumpable(files).slice(0, 10).forEach((f) => A.jumpToSource(f.path));
